@@ -1,0 +1,166 @@
+import com.vanniktech.maven.publish.JavaLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
+import java.security.MessageDigest
+
+plugins {
+    id 'java-library'
+    id 'com.vanniktech.maven.publish' version '0.37.0'
+}
+
+group = providers.gradleProperty('GROUP').get()
+version = providers.gradleProperty('VERSION_NAME').get()
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 11
+    options.encoding = 'UTF-8'
+}
+
+sourceSets {
+    parityTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    parityTestImplementation.extendsFrom(testImplementation)
+    parityTestRuntimeOnly.extendsFrom(testRuntimeOnly)
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // Only the integration test uses engine classes.
+    testCompileOnly 'org.jmonkeyengine:jme3-core:3.10.0-stable'
+    testRuntimeOnly 'org.jmonkeyengine:jme3-core:3.10.0-stable'
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    if (providers.gradleProperty('testJava11').isPresent()) {
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(11)
+        }
+    }
+}
+
+def upstreamRevision = '9e1f07b159d3cb777f1c67ed31fc11fd117986f4'
+def upstreamChecksum = 'e753b45fbc410031bd69cb278180ae31fa0d5430d0c3e662e3a3b100467ce0b3'
+def referenceArchive = layout.buildDirectory.file("reference/meshoptimizer-${upstreamRevision}.tar.gz")
+def referenceDirectory = layout.buildDirectory.dir('reference/source')
+def referenceExecutable = layout.buildDirectory.file('reference/meshoptimizer-reference')
+def cxx = providers.environmentVariable('CXX').orElse('c++')
+
+def fetchReference = tasks.register('fetchReference') {
+    inputs.property('revision', upstreamRevision)
+    inputs.property('sha256', upstreamChecksum)
+    outputs.file(referenceArchive)
+    doLast {
+        def archive = referenceArchive.get().asFile
+        def connection = URI.create("https://codeload.github.com/zeux/meshoptimizer/tar.gz/${upstreamRevision}").toURL().openConnection()
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 60_000
+        byte[] content = connection.inputStream.withCloseable { it.bytes }
+        def checksum = HexFormat.of().formatHex(MessageDigest.getInstance('SHA-256').digest(content))
+        if (checksum != upstreamChecksum) {
+            throw new GradleException("Unexpected meshoptimizer reference archive SHA-256: ${checksum}")
+        }
+        archive.parentFile.mkdirs()
+        archive.bytes = content
+    }
+}
+
+def extractReference = tasks.register('extractReference', Sync) {
+    dependsOn(fetchReference)
+    from({ tarTree(resources.gzip(referenceArchive.get().asFile)) }) {
+        include '*/src/*.cpp', '*/src/*.h'
+        eachFile { relativePath = new RelativePath(true, name) }
+        includeEmptyDirs = false
+    }
+    into(referenceDirectory)
+}
+
+def nativeDriver = layout.projectDirectory.file('src/parityTest/cpp/oracle.cpp')
+def compileReference = tasks.register('compileReference', Exec) {
+    dependsOn(extractReference)
+    inputs.dir(referenceDirectory)
+    inputs.file(nativeDriver)
+    inputs.property('compiler', cxx)
+    outputs.file(referenceExecutable)
+    doFirst {
+        def directory = referenceDirectory.get().asFile
+        def sources = fileTree(directory) { include '*.cpp' }.files.sort()
+        commandLine([cxx.get(), '-std=c++11', '-O2', '-ffp-contract=off',
+                     '-DMESHOPTIMIZER_NO_SIMD', '-I', directory.absolutePath,
+                     nativeDriver.asFile.absolutePath] +
+                    sources.collect { it.absolutePath } +
+                    ['-o', referenceExecutable.get().asFile.absolutePath])
+    }
+}
+
+tasks.register('parityTest', Test) {
+    description = 'Compares the Java algorithms against the pinned upstream C++ reference.'
+    group = 'verification'
+    dependsOn(compileReference)
+    shouldRunAfter(tasks.test)
+    testClassesDirs = sourceSets.parityTest.output.classesDirs
+    classpath = sourceSets.parityTest.runtimeClasspath
+    inputs.file(referenceExecutable)
+    systemProperty 'meshoptimizer.reference', referenceExecutable.get().asFile.absolutePath
+}
+
+tasks.named('check') {
+    dependsOn(tasks.named('parityTest'))
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addBooleanOption('Xdoclint:all,-missing', true)
+}
+
+tasks.withType(Jar).configureEach {
+    from('LICENSE.md') { into 'META-INF' }
+}
+
+mavenPublishing {
+    configure(new JavaLibrary(new JavadocJar.Javadoc(), new SourcesJar.Sources()))
+    publishToMavenCentral(true)
+    if (!version.toString().endsWith('-SNAPSHOT') &&
+            providers.gradleProperty('signingInMemoryKey').isPresent()) {
+        signAllPublications()
+    }
+    pom {
+        name = 'meshoptimizer4j'
+        description = 'Pure Java port of the meshoptimizer library.'
+        url = providers.gradleProperty('POM_URL').get()
+        licenses {
+            license {
+                name = 'MIT'
+                url = 'https://opensource.org/license/mit'
+            }
+        }
+        developers {
+            developer {
+                id = 'ngengine'
+                name = 'Nostr Game Engine'
+                url = 'https://github.com/NostrGameEngine'
+            }
+        }
+        scm {
+            url = providers.gradleProperty('POM_URL').get()
+            connection = 'scm:git:' + url.get() + '.git'
+            developerConnection = 'scm:git:' + url.get().replace('https://github.com/', 'ssh://git@github.com/') + '.git'
+        }
+    }
+}
