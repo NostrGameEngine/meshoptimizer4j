@@ -1,53 +1,68 @@
-name: Publish to Maven Central
+name: Publish
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish:
+    if: >-
+      github.repository == 'NostrGameEngine/meshoptimizer4j' &&
+      ((github.event_name == 'push' && vars.NGE_PUBLISH_SNAPSHOTS == 'true') ||
+       (github.event_name == 'release' && !github.event.release.prerelease &&
+        !endsWith(github.event.release.tag_name, '-RC')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: |
             11
             21
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
       - name: Determine publication version
-        id: version
-        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            version="${RELEASE_TAG#v}"
+            [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           else
             version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-            [[ "$version" == *-SNAPSHOT ]]
+            [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT$ ]]
           fi
-          echo "value=$version" >> "$GITHUB_OUTPUT"
-      - name: Verify
+          echo "PUBLICATION_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Verify build and native parity on Java 11
+        run: ./gradlew --no-daemon -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_11_ARM64 build -PtestJava11 -PreleaseVersion="$PUBLICATION_VERSION"
+      - name: Publish to Maven Central and the NGE registry
         env:
-          PUBLICATION_VERSION: ${{ steps.version.outputs.value }}
-        run: ./gradlew --no-daemon -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_11_ARM64 build -PtestJava11 -PVERSION_NAME="$PUBLICATION_VERSION"
-      - name: Publish
-        env:
-          PUBLICATION_VERSION: ${{ steps.version.outputs.value }}
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVEN_SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
-        shell: bash
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.SONATYPE_USERNAME || secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.SONATYPE_PASSWORD || secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY || secrets.MAVEN_SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE || secrets.MAVEN_SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_ngeRegistryToken: ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN }}
         run: |
           : "${ORG_GRADLE_PROJECT_mavenCentralUsername:?Missing Central Portal username}"
           : "${ORG_GRADLE_PROJECT_mavenCentralPassword:?Missing Central Portal password}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             : "${ORG_GRADLE_PROJECT_signingInMemoryKey:?Missing release signing key}"
           fi
-          ./gradlew --no-daemon publishToMavenCentral -PVERSION_NAME="$PUBLICATION_VERSION"
+          tasks=(publishToMavenCentral)
+          if [[ -n "$ORG_GRADLE_PROJECT_ngeRegistryToken" ]]; then
+            tasks+=(publishAllPublicationsToNgeRegistryRepository)
+          else
+            echo '::notice::NGE_MAVEN_PUBLISH_TOKEN is unset. Publishing to Central only.'
+          fi
+          ./gradlew --no-daemon -PreleaseVersion="$PUBLICATION_VERSION" "${tasks[@]}"

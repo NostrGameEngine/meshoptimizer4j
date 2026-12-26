@@ -8,8 +8,14 @@ plugins {
     id 'com.vanniktech.maven.publish' version '0.37.0'
 }
 
+apply from: 'gradle/nge-release-repositories.gradle'
+
 group = providers.gradleProperty('GROUP').get()
-version = providers.gradleProperty('VERSION_NAME').get()
+version = providers.gradleProperty('releaseVersion').orElse(providers.gradleProperty('VERSION_NAME')).get()
+if (!(version ==~ /[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT)?/) ||
+        (ngeReleaseCandidate && version.endsWith('-SNAPSHOT'))) {
+    throw new GradleException('Use a numeric releaseVersion for releases and staging, e.g. 1.2.3')
+}
 
 repositories {
     mavenCentral()
@@ -162,11 +168,14 @@ tasks.withType(Jar).configureEach {
 }
 
 mavenPublishing {
+    coordinates(project.group.toString(), project.name, project.version.toString())
     configure(new JavaLibrary(new JavadocJar.Javadoc(), new SourcesJar.Sources()))
-    publishToMavenCentral(true)
-    if (!version.toString().endsWith('-SNAPSHOT') &&
-            providers.gradleProperty('signingInMemoryKey').isPresent()) {
-        signAllPublications()
+    if (!ngeReleaseCandidate) {
+        publishToMavenCentral(true)
+        if (!project.version.toString().endsWith('-SNAPSHOT') &&
+                providers.gradleProperty('signingInMemoryKey').getOrElse('').trim()) {
+            signAllPublications()
+        }
     }
     pom {
         name = 'meshoptimizer4j'
@@ -190,5 +199,15 @@ mavenPublishing {
             connection = 'scm:git:' + url.get() + '.git'
             developerConnection = 'scm:git:' + url.get().replace('https://github.com/', 'ssh://git@github.com/') + '.git'
         }
+    }
+}
+
+if (ngeReleaseCandidate) {
+    publishing.repositories {
+        rootProject.ngeStagingPublication(delegate)
+    }
+    tasks.register('publishReleaseCandidate') {
+        group = 'publishing'
+        dependsOn('publishAllPublicationsToNgeStagingRepository')
     }
 }
