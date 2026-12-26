@@ -69,6 +69,9 @@ def fetchReference = tasks.register('fetchReference') {
     outputs.file(referenceArchive)
     doLast {
         def archive = referenceArchive.get().asFile
+        if (archive.isFile() && HexFormat.of().formatHex(MessageDigest.getInstance('SHA-256').digest(archive.bytes)) == upstreamChecksum) {
+            return
+        }
         def connection = URI.create("https://codeload.github.com/zeux/meshoptimizer/tar.gz/${upstreamRevision}").toURL().openConnection()
         connection.connectTimeout = 20_000
         connection.readTimeout = 60_000
@@ -93,6 +96,31 @@ def extractReference = tasks.register('extractReference', Sync) {
 }
 
 def nativeDriver = layout.projectDirectory.file('src/parityTest/cpp/oracle.cpp')
+def verifyParityApi = tasks.register('verifyParityApi') {
+    description = 'Checks the upstream API inventory against both sides of the differential test.'
+    group = 'verification'
+    dependsOn(extractReference)
+    def header = referenceDirectory.map { it.file('meshoptimizer.h') }
+    inputs.file(header)
+    inputs.file(nativeDriver)
+    inputs.files(sourceSets.parityTest.allJava)
+    doLast {
+        // Include inline quantizers and experimental APIs. Count C++ overloads only once.
+        def declarations = ~/(?m)^(?:MESHOPTIMIZER_API|MESHOPTIMIZER_EXPERIMENTAL|inline) [^\n(]+? meshopt_(\w+)\(/
+        def algorithms = (header.get().asFile.text =~ declarations).collect { it[1] }.toSet()
+        // The JVM manages allocation and chooses codec versions per encoding call.
+        algorithms.removeAll(['setAllocator', 'encodeIndexVersion', 'encodeVertexVersion'])
+        def cpp = (nativeDriver.asFile.text =~ /\bmeshopt_(\w+)\s*\(/).collect { it[1] }
+        def javaSource = sourceSets.parityTest.allJava.files.collect { it.text }.join('\n')
+        def jvm = (javaSource =~ /\.(\w+)\s*\(/).collect { it[1] }
+        if (algorithms.size() != 86 || algorithms - cpp || algorithms - jvm) {
+            throw new GradleException("Expected 86 upstream operations, found ${algorithms.size()}. " +
+                    "Missing C++ calls: ${algorithms - cpp}. Missing Java calls: ${algorithms - jvm}.")
+        }
+        logger.lifecycle("Parity API inventory: ${algorithms.size()} operations on both sides")
+    }
+}
+
 def compileReference = tasks.register('compileReference', Exec) {
     dependsOn(extractReference)
     inputs.dir(referenceDirectory)
@@ -113,7 +141,7 @@ def compileReference = tasks.register('compileReference', Exec) {
 tasks.register('parityTest', Test) {
     description = 'Compares the Java algorithms against the pinned upstream C++ reference.'
     group = 'verification'
-    dependsOn(compileReference)
+    dependsOn(compileReference, verifyParityApi)
     shouldRunAfter(tasks.test)
     testClassesDirs = sourceSets.parityTest.output.classesDirs
     classpath = sourceSets.parityTest.runtimeClasspath

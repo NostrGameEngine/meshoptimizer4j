@@ -3,7 +3,7 @@ package org.ngengine.meshoptimizer;
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -18,10 +18,15 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 final class NativeParityTest {
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2, 3, 5, 6, 9, 13, 30, 42, 63, 117, 271, 999})
+    static IntStream seeds() {
+        return IntStream.range(0, 1000);
+    }
+
+    @ParameterizedTest(name = "seed {0}")
+    @MethodSource("seeds")
     void compareWithUpstream(int seed) throws Exception {
         Random random = new Random(seed);
         int side = seed < 3 ? 0 : 4 + seed % 9;
@@ -188,23 +193,28 @@ final class NativeParityTest {
         count = TriangleStrip.stripify(strip, mesh, mesh.length, vertices, restart);
         match(nativeResults, "strip", Arrays.copyOf(strip, count));
         int[] list = new int[TriangleStrip.unstripifyBound(count)];
+        match(nativeResults, "strip-bounds", strip.length, list.length);
         int listCount = TriangleStrip.unstripify(list, strip, count, restart);
         match(nativeResults, "unstrip", Arrays.copyOf(list, listCount));
 
+        int indexBound = IndexCodec.encodeIndexBufferBound(mesh.length, vertices);
+        int sequenceBound = IndexCodec.encodeIndexSequenceBound(mesh.length, vertices);
+        match(nativeResults, "index-bounds", indexBound, sequenceBound);
         for (int version = 0; version <= 1; version++) {
-            byte[] encoded = new byte[IndexCodec.encodeIndexBufferBound(mesh.length, vertices)];
+            byte[] encoded = new byte[indexBound];
             int used =
                     IndexCodec.encodeIndexBuffer(
                             encoded, encoded.length, mesh, mesh.length, version);
             match(nativeResults, "index-" + version, unsigned(encoded, used));
             assertEquals(0, IndexCodec.decodeIndexBuffer(output, output.length, encoded, used));
             match(nativeResults, "index-decode-" + version, output);
-            encoded = new byte[IndexCodec.encodeIndexSequenceBound(mesh.length, vertices)];
+            encoded = new byte[sequenceBound];
             used =
                     IndexCodec.encodeIndexSequence(
                             encoded, encoded.length, mesh, mesh.length, version);
             match(nativeResults, "seq-" + version, unsigned(encoded, used));
             assertEquals(0, IndexCodec.decodeIndexSequence(output, output.length, encoded, used));
+            match(nativeResults, "seq-decode-" + version, output);
             assertArrayEquals(mesh, output);
         }
 
@@ -345,7 +355,17 @@ final class NativeParityTest {
                 bits(Simplification.simplifyScale(positions, vertices, strideBytes)));
 
         byte[] vertexEncoded = new byte[VertexCodec.encodeVertexBufferBound(vertices, strideBytes)];
+        match(nativeResults, "vertex-bound", vertexEncoded.length);
         byte[] vertexDecoded = new byte[source.length];
+        int defaultSize =
+                VertexCodec.encodeVertexBuffer(
+                        vertexEncoded, vertexEncoded.length, source, vertices, strideBytes);
+        match(nativeResults, "vertex-default-1", unsigned(vertexEncoded, defaultSize));
+        // The JVM API selects the old format per call instead of changing a global setting.
+        int legacySize =
+                VertexCodec.encodeVertexBufferLevel(
+                        vertexEncoded, vertexEncoded.length, source, vertices, strideBytes, 2, 0);
+        match(nativeResults, "vertex-default-0", unsigned(vertexEncoded, legacySize));
         for (int version = 0; version <= 1; version++) {
             for (int level = 0; level <= 4; level++) {
                 int used =
@@ -391,6 +411,13 @@ final class NativeParityTest {
                         16));
         compareAdvanced(nativeResults, mesh, positions, vertices, stride, seed);
         if (seed == 999) {
+            int[] versions = new int[257 * 2];
+            for (int i = -1; i < 256; i++) {
+                byte[] header = i < 0 ? new byte[0] : new byte[] {(byte) i};
+                versions[(i + 1) * 2] = IndexCodec.decodeIndexVersion(header, header.length);
+                versions[(i + 1) * 2 + 1] = VertexCodec.decodeVertexVersion(header, header.length);
+            }
+            match(nativeResults, "codec-versions", versions);
             compareVertexBlocks(nativeResults);
             compareClosedRemesh(nativeResults);
         }
@@ -409,6 +436,7 @@ final class NativeParityTest {
         Meshlets.Meshlet[] meshlets =
                 new Meshlets.Meshlet
                         [Meshlets.buildMeshletsBound(mesh.length, maxVertices, minTriangles)];
+        match(results, "meshlet-build-bound", meshlets.length);
         int[] vertices = new int[mesh.length];
         byte[] triangles = new byte[mesh.length];
         for (int kind = 0; kind < 4; kind++) {
@@ -533,6 +561,11 @@ final class NativeParityTest {
                         positions,
                         vertexCount,
                         strideBytes));
+        int[] defaultVertices = Arrays.copyOf(localVertices, count);
+        byte[] defaultTriangles = localTriangles.clone();
+        MeshletUtilities.optimizeMeshlet(defaultVertices, defaultTriangles, mesh.length / 3, count);
+        match(results, "meshlet-default-vertices", defaultVertices);
+        match(results, "meshlet-default-triangles", unsigned(defaultTriangles, mesh.length));
         MeshletUtilities.optimizeMeshletLevel(
                 localVertices, count, localTriangles, mesh.length / 3, seed % 10);
         match(results, "meshlet-opt-vertices", Arrays.copyOf(localVertices, count));
@@ -541,6 +574,7 @@ final class NativeParityTest {
             localVertices[i] += i % 8 == 3 ? 0x80000000 : i % 8 == 5 ? (1 << 20) : 0;
         }
         byte[] encoded = new byte[MeshletCodec.encodeMeshletBound(count, mesh.length / 3)];
+        match(results, "meshlet-encode-bound", encoded.length);
         int used =
                 MeshletCodec.encodeMeshlet(
                         encoded,
@@ -557,6 +591,18 @@ final class NativeParityTest {
                         decodedVertices, count, decodedTriangles, mesh.length / 3, encoded, used));
         match(results, "meshlet-decoded-verts", decodedVertices);
         match(results, "meshlet-decoded-tris", decodedTriangles);
+        short[] shortVertices = new short[count];
+        byte[] byteTriangles = new byte[mesh.length];
+        assertEquals(
+                0,
+                MeshletCodec.decodeMeshlet(
+                        shortVertices, count, byteTriangles, mesh.length / 3, encoded, used));
+        int[] unsignedVertices = new int[count];
+        for (int i = 0; i < count; i++) {
+            unsignedVertices[i] = Short.toUnsignedInt(shortVertices[i]);
+        }
+        match(results, "meshlet-short-verts", unsignedVertices);
+        match(results, "meshlet-byte-tris", unsigned(byteTriangles, byteTriangles.length));
 
         int clusters = (mesh.length + 5) / 6;
         int[] clusterSizes = new int[clusters], groups = new int[clusters];
@@ -672,6 +718,7 @@ final class NativeParityTest {
             offsets[i] = size;
             size += OpacityMaps.opacityMapEntrySize(levels[i], states);
         }
+        match(results, "opacity-offsets", Arrays.copyOf(offsets, mapCount));
         byte[] opacity = new byte[size];
         for (int i = 0; i < mapCount; i++) {
             int face = sources[i] * 3;

@@ -77,6 +77,7 @@ static void advanced(const uint32_t* indices, size_t index_count, const float* p
     const size_t stride_bytes = stride * sizeof(float);
     const size_t max_vertices = 8, min_triangles = 2, max_triangles = 6;
     size_t bound = meshopt_buildMeshletsBound(index_count, max_vertices, min_triangles);
+    write("meshlet-build-bound", {uint32_t(bound)});
     std::vector<meshopt_Meshlet> meshlets(bound);
     std::vector<uint32_t> vertices(index_count);
     std::vector<unsigned char> triangles(index_count);
@@ -127,6 +128,12 @@ static void advanced(const uint32_t* indices, size_t index_count, const float* p
     write_bounds("meshlet-bounds", meshopt_computeMeshletBounds(local_vertices.data(), local_triangles.data(),
         index_count / 3, positions, vertex_count, stride_bytes));
 
+    auto default_vertices = local_vertices;
+    auto default_triangles = local_triangles;
+    meshopt_optimizeMeshlet(default_vertices.data(), default_triangles.data(), index_count / 3, count);
+    write("meshlet-default-vertices", default_vertices, count);
+    write("meshlet-default-triangles", default_triangles, index_count);
+
     int level = seed % 10;
     meshopt_optimizeMeshletLevel(local_vertices.data(), count, local_triangles.data(), index_count / 3, level);
     write("meshlet-opt-vertices", local_vertices, count);
@@ -135,15 +142,26 @@ static void advanced(const uint32_t* indices, size_t index_count, const float* p
     for (size_t i = 0; i < count; ++i)
         local_vertices[i] += i % 8 == 3 ? 0x80000000u : i % 8 == 5 ? (1u << 20) : 0u;
     std::vector<unsigned char> encoded(meshopt_encodeMeshletBound(count, index_count / 3));
+    write("meshlet-encode-bound", {uint32_t(encoded.size())});
     size_t used = meshopt_encodeMeshlet(encoded.data(), encoded.size(), local_vertices.data(), count,
         local_triangles.data(), index_count / 3);
     write("meshlet-encoded", encoded, used);
-    std::vector<uint32_t> decoded_vertices(count), decoded_triangles(index_count / 3);
+    // Raw decoding requires output storage rounded up to 16 bytes.
+    std::vector<uint32_t> decoded_vertices((count + 3) & ~size_t(3));
+    std::vector<uint32_t> decoded_triangles((index_count / 3 + 3) & ~size_t(3));
     if (meshopt_decodeMeshletRaw(decoded_vertices.data(), count, decoded_triangles.data(), index_count / 3,
         encoded.data(), used) != 0)
         std::exit(6);
-    write("meshlet-decoded-verts", decoded_vertices);
-    write("meshlet-decoded-tris", decoded_triangles);
+    write("meshlet-decoded-verts", decoded_vertices, count);
+    write("meshlet-decoded-tris", decoded_triangles, index_count / 3);
+
+    std::vector<uint16_t> short_vertices((count + 1) & ~size_t(1));
+    std::vector<unsigned char> byte_triangles((index_count + 3) & ~size_t(3));
+    if (meshopt_decodeMeshlet(short_vertices.data(), count, 2, byte_triangles.data(), index_count / 3, 3,
+        encoded.data(), used) != 0)
+        std::exit(7);
+    write("meshlet-short-verts", short_vertices, count);
+    write("meshlet-byte-tris", byte_triangles, index_count);
 
     const size_t clusters = (index_count + 5) / 6;
     std::vector<uint32_t> cluster_sizes(clusters, 6), groups(clusters);
@@ -230,6 +248,7 @@ static void advanced(const uint32_t* indices, size_t index_count, const float* p
         meshopt_opacityMapRasterize(opacity.data() + offset, levels[i], states, &uv[indices[face] * 2],
             &uv[indices[face + 1] * 2], &uv[indices[face + 2] * 2], texture.data(), 2, pitch, w, h);
     }
+    write("opacity-offsets", offsets, map_count);
     write("opacity-raster", opacity, opacity.size());
     size_t compact = meshopt_opacityMapCompact(opacity.data(), opacity.size(), levels.data(), offsets.data(),
         map_count, maps.data(), maps.size(), states);
@@ -391,6 +410,7 @@ int main()
     count = meshopt_stripify(strip.data(), src, index_count, vertex_count, restart);
     write("strip", strip, count);
     std::vector<uint32_t> unstrip(meshopt_unstripifyBound(count));
+    write("strip-bounds", {uint32_t(strip.size()), uint32_t(unstrip.size())});
     size_t unstrip_count = meshopt_unstripify(unstrip.data(), strip.empty() ? &empty_index : strip.data(), count, restart);
     write("unstrip", unstrip, unstrip_count);
 
@@ -398,6 +418,8 @@ int main()
     {
         meshopt_encodeIndexVersion(version);
         std::vector<unsigned char> encoded(meshopt_encodeIndexBufferBound(index_count, vertex_count));
+        if (version == 0)
+            write("index-bounds", {uint32_t(encoded.size()), uint32_t(meshopt_encodeIndexSequenceBound(index_count, vertex_count))});
         size_t used = meshopt_encodeIndexBuffer(encoded.data(), encoded.size(), src, index_count);
         write(version == 0 ? "index-0" : "index-1", encoded, used);
         int status = meshopt_decodeIndexBuffer(output.data(), index_count, 4, encoded.data(), used);
@@ -407,6 +429,9 @@ int main()
         encoded.resize(meshopt_encodeIndexSequenceBound(index_count, vertex_count));
         used = meshopt_encodeIndexSequence(encoded.data(), encoded.size(), src, index_count);
         write(version == 0 ? "seq-0" : "seq-1", encoded, used);
+        if (meshopt_decodeIndexSequence(output.data(), index_count, 4, encoded.data(), used) != 0)
+            return 8;
+        write(version == 0 ? "seq-decode-0" : "seq-decode-1", output);
     }
 
     auto overdraw = meshopt_analyzeOverdraw(src, index_count, pos, vertex_count, stride_bytes);
@@ -460,11 +485,16 @@ int main()
     write("simplify-points", remap, count);
     write("simplify-scale", {bits(meshopt_simplifyScale(pos, vertex_count, stride_bytes))});
 
+    std::vector<unsigned char> encoded(meshopt_encodeVertexBufferBound(vertex_count, stride_bytes));
+    write("vertex-bound", {uint32_t(encoded.size())});
     for (int version = 0; version <= 1; ++version)
     {
+        meshopt_encodeVertexVersion(version);
+        size_t default_size = meshopt_encodeVertexBuffer(encoded.data(), encoded.size(), pos,
+            vertex_count, stride_bytes);
+        write(version == 0 ? "vertex-default-0" : "vertex-default-1", encoded, default_size);
         for (int level = 0; level <= 4; ++level)
         {
-            std::vector<unsigned char> encoded(meshopt_encodeVertexBufferBound(vertex_count, stride_bytes));
             size_t used = meshopt_encodeVertexBufferLevel(encoded.data(), encoded.size(), pos, vertex_count,
                 stride_bytes, level, version);
             std::string name = "vertex-" + std::to_string(version) + "-" + std::to_string(level);
@@ -498,6 +528,15 @@ int main()
     advanced(src, index_count, pos, vertex_count, stride, seed);
     if (seed == 999)
     {
+        // Include the empty input and every possible byte header, including unsupported versions.
+        std::vector<uint32_t> versions;
+        for (int i = -1; i < 256; ++i)
+        {
+            unsigned char header = static_cast<unsigned char>(i);
+            versions.push_back(uint32_t(meshopt_decodeIndexVersion(&header, i < 0 ? 0 : 1)));
+            versions.push_back(uint32_t(meshopt_decodeVertexVersion(&header, i < 0 ? 0 : 1)));
+        }
+        write("codec-versions", versions);
         check_vertex_blocks();
         check_closed_remesh();
     }
