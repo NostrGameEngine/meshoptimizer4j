@@ -21,8 +21,20 @@ Candidates use the final coordinates so downstream builds can test them in stagi
   `GPG_PASSPHRASE` to its passphrase.
 - Set `NGE_MAVEN_PUBLISH_TOKEN` to an `alias:token` pair for [the NGE registry](https://maven.ngengine.org/).
   Without it, the snapshot and release workflow publishes only to Central.
-- In the `release-candidate` environment set `NGE_STAGING_USERNAME` and
-  `NGE_STAGING_PASSWORD`. The candidate workflow skips deployment if either is missing.
-- For coordinated releases through `NostrGameEngine/libs.catalog`, register the
-  project in the catalog and configure `RELEASE_REPOSITORY_APP_CLIENT_ID`,
-  `RELEASE_REPOSITORY_APP_PRIVATE_KEY` and `RELEASE_CATALOG_REPORT_TOKEN`.
+- Restrict the `release-candidate` environment to tags matching `*-RC`. Set
+  `NGE_STAGING_USERNAME` and `NGE_STAGING_PASSWORD` there. Missing credentials
+  skip staging and block promotion.
+- Grant the catalog's publisher and dispatcher GitHub Apps access to this repository.
+  The catalog manages their credentials. The receipt workflow uses
+  `RELEASE_CATALOG_REPORT_TOKEN` to report successful stable releases.
+
+## Release train
+
+[libs.catalog](https://github.com/NostrGameEngine/libs.catalog/blob/main/release-train.toml)
+tracks `org.ngengine:meshoptimizer4j` on `main`. Use the candidate flow for the first
+release. The train stages the selected commit and checks the JAR and POM before
+promotion. Subsequent direct releases require a published baseline.
+
+`Build` checks pull requests. `Publish` handles snapshots and stable releases.
+The receipt workflow listens to `Publish` and reports a stable version for the
+catalog to verify against Maven Central.
