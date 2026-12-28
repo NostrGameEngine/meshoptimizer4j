@@ -5,19 +5,29 @@ import static org.ngengine.meshoptimizer.Checks.require;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
-/** Vertex deduplication, shadow indices and triangle filtering. */
+/**
+ * Vertex deduplication, shadow indices and triangle filtering.
+ */
 public final class VertexRemap {
     private static final int MURMUR = 0x5bd1e995;
 
     private VertexRemap() {}
 
-    /** A byte stream whose elements occupy the first size bytes of each stride. */
+    /**
+     * A byte stream whose elements occupy the first size bytes of each stride.
+     */
     public static final class Stream {
         private final ByteBuffer data;
         public final int size;
         public final int stride;
 
-        /** Captures the buffer's current remaining range without changing its position. */
+        /**
+         * Captures the buffer's remaining range without changing its position. The slice shares
+         * its contents with the source, so later writes to the data are visible through this stream.
+         *
+         * @param size number of bytes compared per vertex
+         * @param stride distance in bytes between consecutive vertices
+         */
         public Stream(ByteBuffer data, int size, int stride) {
             require(size > 0 && size <= 256 && stride >= size, "Invalid stream layout");
             this.data = data.slice();
@@ -25,15 +35,23 @@ public final class VertexRemap {
             this.stride = stride;
         }
 
-        /** Wraps an array as a byte stream. */
+        /**
+         * Wraps an array as a byte stream.
+         */
         public Stream(byte[] data, int size, int stride) {
             this(ByteBuffer.wrap(data), size, stride);
         }
     }
 
-    /** Optional equality test evaluated for two vertices whose positions compare equal. */
+    /**
+     * Optional equality test evaluated for two vertices whose positions compare equal.
+     */
     @FunctionalInterface
     public interface VertexEquality {
+        /**
+         * Returns whether two vertices with matching positions can share an index.
+         * Both arguments are indices into the original vertex buffer.
+         */
         boolean equivalent(int left, int right);
     }
 
@@ -204,7 +222,9 @@ public final class VertexRemap {
         return next;
     }
 
-    /** Generates a compact old-to-new remap using binary vertex equivalence. */
+    /**
+     * Generates a compact old-to-new remap using binary vertex equivalence.
+     */
     public static int generateVertexRemap(
             int[] destination,
             int[] indices,
@@ -220,7 +240,9 @@ public final class VertexRemap {
                 new Stream(vertices, vertexSize, vertexSize));
     }
 
-    /** Generates a compact old-to-new remap using binary equivalence across streams. */
+    /**
+     * Generates a compact old-to-new remap using binary equivalence across streams.
+     */
     public static int generateVertexRemapMulti(
             int[] destination, int[] indices, int indexCount, int vertexCount, Stream... streams) {
         return generate(
@@ -232,7 +254,9 @@ public final class VertexRemap {
                 true);
     }
 
-    /** Generates a compact remap based on float3 position and an optional vertex equality test. */
+    /**
+     * Generates a compact remap based on float3 position and an optional vertex equality test.
+     */
     public static int generateVertexRemapCustom(
             int[] destination,
             int[] indices,
@@ -288,7 +312,9 @@ public final class VertexRemap {
         return remap;
     }
 
-    /** Copies vertex records according to an old-to-new remap. Supports in-place use. */
+    /**
+     * Copies vertex records according to an old-to-new remap. Supports in-place use.
+     */
     public static void remapVertexBuffer(
             byte[] destination, byte[] vertices, int vertexCount, int vertexSize, int[] remap) {
         require(vertexSize <= 256 && remap.length >= vertexCount, "Invalid vertex remapping input");
@@ -313,7 +339,9 @@ public final class VertexRemap {
         }
     }
 
-    /** Rewrites indices from an old-to-new remap. Null indices denote a sequential input. */
+    /**
+     * Rewrites indices from an old-to-new remap. Null indices denote a sequential input.
+     */
     public static void remapIndexBuffer(
             int[] destination, int[] indices, int indexCount, int[] remap) {
         require(indexCount >= 0 && destination.length >= indexCount, "Invalid destination size");
@@ -333,7 +361,9 @@ public final class VertexRemap {
         }
     }
 
-    /** Generates shadow indices using the first referenced vertex that matches the binary key. */
+    /**
+     * Generates shadow indices using the first referenced vertex that matches the binary key.
+     */
     public static void generateShadowIndexBuffer(
             int[] destination,
             int[] indices,
@@ -350,7 +380,9 @@ public final class VertexRemap {
                 new Stream(vertices, vertexSize, vertexStride));
     }
 
-    /** Generates shadow indices using binary equivalence across streams. */
+    /**
+     * Generates shadow indices using binary equivalence across streams.
+     */
     public static void generateShadowIndexBufferMulti(
             int[] destination, int[] indices, int indexCount, int vertexCount, Stream... streams) {
         Checks.triangles(indexCount);
@@ -362,7 +394,9 @@ public final class VertexRemap {
         }
     }
 
-    /** Filters degenerate and duplicate triangles by binary vertex key. Supports in-place use. */
+    /**
+     * Filters degenerate and duplicate triangles by binary vertex key. Supports in-place use.
+     */
     public static int filterIndexBuffer(
             int[] destination,
             int[] indices,

@@ -6,18 +6,27 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 
-/** Reads standard NIO vertex and index buffers, including those exposed by jMonkeyEngine. */
+/**
+ * Reads standard NIO vertex and index buffers, including those exposed by jMonkeyEngine.
+ */
 public final class MeshBuffers {
     private MeshBuffers() {}
 
-    /** Copies the remaining floats without moving the buffer position. */
+    /**
+     * Copies the remaining floats without moving the buffer position.
+     */
     public static float[] copyPositions(FloatBuffer source) {
         float[] result = new float[source.remaining()];
         source.duplicate().get(result);
         return result;
     }
 
-    /** Copies the remaining unsigned byte, unsigned short or 32-bit indices. */
+    /**
+     * Copies the remaining unsigned byte, unsigned short or 32-bit indices without advancing the buffer.
+     *
+     * @throws IllegalArgumentException if the buffer is not a {@link ByteBuffer}, {@link ShortBuffer}
+     *         or {@link IntBuffer}
+     */
     public static int[] copyIndices(Buffer source) {
         int[] result = new int[source.remaining()];
         if (source instanceof IntBuffer) {

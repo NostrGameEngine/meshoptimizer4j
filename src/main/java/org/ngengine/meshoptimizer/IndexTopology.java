@@ -4,11 +4,15 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Triangle adjacency, tessellation patches and provoking vertex generation. */
+/**
+ * Triangle adjacency, tessellation patches and provoking vertex generation.
+ */
 public final class IndexTopology {
     private IndexTopology() {}
 
-    /** Emits a six-index adjacency patch per triangle. */
+    /**
+     * Emits a six-index adjacency patch per triangle.
+     */
     public static void generateAdjacencyIndexBuffer(
             int[] destination,
             int[] indices,
@@ -20,7 +24,9 @@ public final class IndexTopology {
                 destination, indices, indexCount, positions, vertexCount, positionStride, false);
     }
 
-    /** Emits twelve indices per triangle for crack-free point-normal tessellation. */
+    /**
+     * Emits twelve indices per triangle for crack-free point-normal tessellation.
+     */
     public static void generateTessellationIndexBuffer(
             int[] destination,
             int[] indices,
@@ -134,7 +140,9 @@ public final class IndexTopology {
         }
         int output = 0;
         for (int i = 0; i < indexCount; i += 3) {
-            int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            int a = indices[i];
+            int b = indices[i + 1];
+            int c = indices[i + 2];
             int va = remap[a] == -1 ? valence[a] & 255 : 256;
             int vb = remap[b] == -1 ? valence[b] & 255 : 256;
             int vc = remap[c] == -1 ? valence[c] & 255 : 256;

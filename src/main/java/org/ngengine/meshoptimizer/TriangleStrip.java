@@ -1,6 +1,8 @@
 package org.ngengine.meshoptimizer;
 
-/** Triangle-strip optimization based on Evans, Skiena and Varshney (1996). */
+/**
+ * Triangle-strip optimization based on Evans, Skiena and Varshney (1996).
+ */
 public final class TriangleStrip {
     private TriangleStrip() {}
 
@@ -29,15 +31,21 @@ public final class TriangleStrip {
             int b = buffer[i * 3 + 1];
             int c = buffer[i * 3 + 2];
 
-            if (e0 == a && e1 == b) return (i << 2) | 2;
-            else if (e0 == b && e1 == c) return (i << 2) | 0;
-            else if (e0 == c && e1 == a) return (i << 2) | 1;
+            if (e0 == a && e1 == b) {
+                return (i << 2) | 2;
+            } else if (e0 == b && e1 == c) {
+                return (i << 2) | 0;
+            } else if (e0 == c && e1 == a) {
+                return (i << 2) | 1;
+            }
         }
 
         return -1;
     }
 
-    /** Converts a triangle list into a strip, with zero selecting degenerate connectors. */
+    /**
+     * Converts a triangle list into a strip, with zero selecting degenerate connectors.
+     */
     public static int stripify(
             int[] destination, int[] indices, int indexCount, int vertexCount, int restartIndex) {
         Checks.triangles(indexCount);
@@ -76,22 +84,21 @@ public final class TriangleStrip {
 
             assert bufferSize > 0;
 
+            // Continue the strip when possible, otherwise start at a low-valence triangle.
+            int i = next >= 0 ? next >> 2 : findStripFirst(buffer, bufferSize, valence);
+            int a = buffer[i * 3 + 0];
+            int b = buffer[i * 3 + 1];
+            int c = buffer[i * 3 + 2];
+            valence[a]--;
+            valence[b]--;
+            valence[c]--;
+
+            // Save the next vertex before removing the triangle. Preserve the order of the others.
+            final int v = next >= 0 ? buffer[i * 3 + (next & 3)] : -1;
+            System.arraycopy(buffer, (i + 1) * 3, buffer, i * 3, (bufferSize - i - 1) * 3);
+            bufferSize--;
+
             if (next >= 0) {
-                int i = next >> 2;
-                int a = buffer[i * 3 + 0];
-                int b = buffer[i * 3 + 1];
-                int c = buffer[i * 3 + 2];
-                int v = buffer[i * 3 + (next & 3)];
-
-                // ordered removal from the buffer
-                System.arraycopy(buffer, (i + 1) * 3, buffer, i * 3, (bufferSize - i - 1) * 3);
-                bufferSize--;
-
-                // update vertex valences for strip start heuristic
-                valence[a]--;
-                valence[b]--;
-                valence[c]--;
-
                 // find next triangle (note that edge order flips on every iteration)
                 // in some cases we need to perform a swap to pick a different outgoing triangle
                 // edge
@@ -133,42 +140,22 @@ public final class TriangleStrip {
                     next = cont;
                 }
             } else {
-                // if we didn't find anything, we need to find the next new triangle
-                // we use a heuristic to maximize the strip length
-                int i = findStripFirst(buffer, bufferSize, valence);
-                int a = buffer[i * 3 + 0];
-                int b = buffer[i * 3 + 1];
-                int c = buffer[i * 3 + 2];
-
-                // ordered removal from the buffer
-                System.arraycopy(buffer, (i + 1) * 3, buffer, i * 3, (bufferSize - i - 1) * 3);
-                bufferSize--;
-
-                // update vertex valences for strip start heuristic
-                valence[a]--;
-                valence[b]--;
-                valence[c]--;
-
                 // we need to pre-rotate the triangle so that we will find a match in the existing
                 // buffer on the next iteration
                 int ea = findStripNext(buffer, bufferSize, c, b);
                 int eb = findStripNext(buffer, bufferSize, a, c);
                 int ec = findStripNext(buffer, bufferSize, b, a);
 
-                // in some cases we can have several matching edges; since we can pick any edge, we
-                // pick the one with the smallest
-                // triangle index in the buffer. this reduces the effect of stripification on ACMR
-                // and additionally - for unclear
-                // reasons - slightly improves the stripification efficiency
-                int mine = Integer.MAX_VALUE;
-                mine = (ea >= 0 && mine > ea) ? ea : mine;
-                mine = (eb >= 0 && mine > eb) ? eb : mine;
-                mine = (ec >= 0 && mine > ec) ? ec : mine;
+                // Prefer the earliest matching triangle to reduce cache misses and improve strip length.
+                int firstMatch = Integer.MAX_VALUE;
+                firstMatch = (ea >= 0 && firstMatch > ea) ? ea : firstMatch;
+                firstMatch = (eb >= 0 && firstMatch > eb) ? eb : firstMatch;
+                firstMatch = (ec >= 0 && firstMatch > ec) ? ec : firstMatch;
 
-                if (ea == mine) {
+                if (ea == firstMatch) {
                     // keep abc
                     next = ea;
-                } else if (eb == mine) {
+                } else if (eb == firstMatch) {
                     // abc -> bca
                     int t = a;
                     a = b;
@@ -176,7 +163,7 @@ public final class TriangleStrip {
                     c = t;
 
                     next = eb;
-                } else if (ec == mine) {
+                } else if (ec == firstMatch) {
                     // abc -> cab
                     int t = c;
                     c = b;
@@ -187,7 +174,9 @@ public final class TriangleStrip {
                 }
 
                 if (restartIndex != 0) {
-                    if (stripSize != 0) destination[stripSize++] = restartIndex;
+                    if (stripSize != 0) {
+                        destination[stripSize++] = restartIndex;
+                    }
 
                     destination[stripSize++] = a;
                     destination[stripSize++] = b;
@@ -223,7 +212,9 @@ public final class TriangleStrip {
         return stripSize;
     }
 
-    /** Returns the worst-case strip index count. */
+    /**
+     * Returns the worst-case strip index count.
+     */
     public static int stripifyBound(int indexCount) {
         Checks.triangles(indexCount);
 
@@ -232,7 +223,9 @@ public final class TriangleStrip {
         return Math.multiplyExact(indexCount / 3, 5);
     }
 
-    /** Expands a strip into a triangle list, skipping degenerate triangles. */
+    /**
+     * Expands a strip into a triangle list, skipping degenerate triangles.
+     */
     public static int unstripify(
             int[] destination, int[] indices, int indexCount, int restartIndex) {
         Checks.require(
@@ -274,7 +267,9 @@ public final class TriangleStrip {
         return offset;
     }
 
-    /** Returns the worst-case expanded index count. */
+    /**
+     * Returns the worst-case expanded index count.
+     */
     public static int unstripifyBound(int indexCount) {
         Checks.require(indexCount >= 0, "Invalid strip count");
 

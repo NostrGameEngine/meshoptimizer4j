@@ -4,7 +4,9 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Measures, rasterizes, and compacts two-state and four-state opacity micromaps. */
+/**
+ * Measures, rasterizes, and compacts two-state and four-state opacity micromaps.
+ */
 public final strictfp class OpacityMaps {
     private static final int[][] EDGES = {
         {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 0}, {5, 1}, {1, 3}, {3, 5}
@@ -22,7 +24,9 @@ public final strictfp class OpacityMaps {
                 "Invalid texture dimensions");
     }
 
-    /** Returns the number of bytes storing all microtriangles at this subdivision level. */
+    /**
+     * Returns the number of bytes storing all microtriangles at this subdivision level.
+     */
     public static int opacityMapEntrySize(int level, int states) {
         require(
                 level >= 0 && level <= 12 && (states == 2 || states == 4),
@@ -41,7 +45,9 @@ public final strictfp class OpacityMaps {
         return hash * MURMUR ^ key;
     }
 
-    /** Determines levels and deduplicates raster requests in triangle order. */
+    /**
+     * Determines levels and deduplicates raster requests in triangle order.
+     */
     public static int opacityMapMeasure(
             byte[] levels,
             int[] sources,
@@ -78,19 +84,19 @@ public final strictfp class OpacityMaps {
             int a = indices[i * 3] * stride;
             int b = indices[i * 3 + 1] * stride;
             int c = indices[i * 3 + 2] * stride;
-            float u0 = uv[a],
-                    v0 = uv[a + 1],
-                    u1 = uv[b],
-                    v1 = uv[b + 1],
-                    u2 = uv[c],
-                    v2 = uv[c + 1];
+            float u0 = uv[a];
+            float v0 = uv[a + 1];
+            float u1 = uv[b];
+            float v1 = uv[b + 1];
+            float u2 = uv[c];
+            float v2 = uv[c + 1];
             int level = maxLevel;
             if (targetEdge > 0) {
                 float area =
-                        Math.abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * .5f * textureArea;
+                        Math.abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5f * textureArea;
                 float ratio = (float) Math.sqrt(area) / targetEdge;
                 float l = (float) (Math.log(ratio > 1 ? ratio : 1f) / Math.log(2));
-                level = Math.min(maxLevel, Math.max(0, (int) (l + .5f)));
+                level = Math.min(maxLevel, Math.max(0, (int) (l + 0.5f)));
             }
 
             int base = unique * 6;
@@ -126,21 +132,21 @@ public final strictfp class OpacityMaps {
     }
 
     private static final class Raster {
-        final byte[] texture;
-        final byte[] result;
-        final int width;
-        final int height;
-        final int stride;
-        final int pitch;
-        final float widthFixed;
-        final float heightFixed;
-        final int edgeSamples;
-        final int states;
-        final float[] corners;
-        final int[] pointOffsets = new int[6];
-        final int[] edgeValues = new int[9];
+        private final byte[] texture;
+        private final byte[] result;
+        private final int width;
+        private final int height;
+        private final int stride;
+        private final int pitch;
+        private final float widthFixed;
+        private final float heightFixed;
+        private final int edgeSamples;
+        private final int states;
+        private final float[] corners;
+        private final int[] pointOffsets = new int[6];
+        private final int[] edgeValues = new int[9];
 
-        Raster(
+        private Raster(
                 byte[] result,
                 byte[] texture,
                 int stride,
@@ -163,16 +169,18 @@ public final strictfp class OpacityMaps {
             corners = new float[(level + 1) * 9];
         }
 
-        float sample(float u, float v) {
-            u = Math.abs(u - .5f) > .5f ? u - (float) Math.floor(u) : u;
-            v = Math.abs(v - .5f) > .5f ? v - (float) Math.floor(v) : v;
+        private float sample(float u, float v) {
+            u = Math.abs(u - 0.5f) > 0.5f ? u - (float) Math.floor(u) : u;
+            v = Math.abs(v - 0.5f) > 0.5f ? v - (float) Math.floor(v) : v;
             int uf = Math.max(0, (int) (u * widthFixed - 127.5f));
             int vf = Math.max(0, (int) (v * heightFixed - 127.5f));
-            int x = uf >> 8, y = vf >> 8;
+            int x = uf >> 8;
+            int y = vf >> 8;
             if (x >= width || y >= height) {
                 return 0f;
             }
-            int rx = uf & 255, ry = vf & 255;
+            int rx = uf & 255;
+            int ry = vf & 255;
             int offset = y * pitch + x * stride;
             int dx = x + 1 < width ? stride : 0;
             int dy = y + 1 < height ? pitch : 0;
@@ -185,22 +193,24 @@ public final strictfp class OpacityMaps {
             return (ax0 * 256 + (ax1 - ax0) * ry) * (1f / (255f * 65536f));
         }
 
-        void storeSample(int offset, float u, float v) {
+        private void storeSample(int offset, float u, float v) {
             corners[offset] = u;
             corners[offset + 1] = v;
             corners[offset + 2] = sample(u, v);
         }
 
-        int sampleEdge(int a, int b) {
+        private int sampleEdge(int a, int b) {
             float step = 1f / (edgeSamples + 1);
-            float u = corners[a], v = corners[a + 1];
-            float du = (corners[b] - u) * step, dv = (corners[b + 1] - v) * step;
+            float u = corners[a];
+            float v = corners[a + 1];
+            float du = (corners[b] - u) * step;
+            float dv = (corners[b + 1] - v) * step;
             int mask = 0;
             int count = 0;
             for (int i = 0; i < edgeSamples; i++) {
                 u += du;
                 v += dv;
-                if (sample(u, v) >= .5f) {
+                if (sample(u, v) >= 0.5f) {
                     mask |= 1 << i;
                     count++;
                 }
@@ -208,27 +218,29 @@ public final strictfp class OpacityMaps {
             return mask | (count << 16);
         }
 
-        void rasterizeTriangle(int index, int a, int b, int c, int e0, int e1, int e2) {
+        private void rasterizeTriangle(int index, int a, int b, int c, int e0, int e1, int e2) {
             float u = (corners[a] + corners[b] + corners[c]) * (1f / 3f);
             float v = (corners[a + 1] + corners[b + 1] + corners[c + 1]) * (1f / 3f);
             float ac = sample(u, v);
-            float a0 = corners[a + 2], a1 = corners[b + 2], a2 = corners[c + 2];
-            float coverage = (a0 + a1 + a2) * .12f + ac * .64f;
+            float a0 = corners[a + 2];
+            float a1 = corners[b + 2];
+            float a2 = corners[c + 2];
+            float coverage = (a0 + a1 + a2) * 0.12f + ac * 0.64f;
             if (edgeSamples != 0) {
                 float scale = 1f / edgeSamples;
                 coverage =
-                        ac * .22f
-                                + ((e0 >>> 16) + (e1 >>> 16) + (e2 >>> 16)) * scale * .23f
-                                + (a0 + a1 + a2) * .03f;
+                        ac * 0.22f
+                                + ((e0 >>> 16) + (e1 >>> 16) + (e2 >>> 16)) * scale * 0.23f
+                                + (a0 + a1 + a2) * 0.03f;
             }
-            int covered = coverage >= .5f ? 1 : 0;
+            int covered = coverage >= 0.5f ? 1 : 0;
             if (states == 2) {
                 result[index / 8] |= (byte) (covered << (index % 8));
                 return;
             }
 
-            boolean transparent = a0 < .5f && a1 < .5f && a2 < .5f && ac < .5f;
-            boolean opaque = a0 > .5f && a1 > .5f && a2 > .5f && ac > .5f;
+            boolean transparent = a0 < 0.5f && a1 < 0.5f && a2 < 0.5f && ac < 0.5f;
+            boolean opaque = a0 > 0.5f && a1 > 0.5f && a2 > 0.5f && ac > 0.5f;
             int unknown = 2 + covered;
             int state = transparent ? 0 : opaque ? 1 : unknown;
             if (edgeSamples != 0 && (transparent || opaque)) {
@@ -242,14 +254,16 @@ public final strictfp class OpacityMaps {
             result[index / 4] |= (byte) (state << ((index % 4) * 2));
         }
 
-        void subdivide(int index, int level, int a, int b, int c, int scratch) {
+        private void subdivide(int index, int level, int a, int b, int c, int scratch) {
             if (level == 0) {
                 rasterizeTriangle(
                         index, a, b, c, sampleEdge(a, b), sampleEdge(b, c), sampleEdge(c, a));
                 return;
             }
 
-            int ab = scratch, bc = scratch + 3, ca = scratch + 6;
+            int ab = scratch;
+            int bc = scratch + 3;
+            int ca = scratch + 6;
             storeSample(ab, (corners[a] + corners[b]) / 2f, (corners[a + 1] + corners[b + 1]) / 2f);
             storeSample(bc, (corners[b] + corners[c]) / 2f, (corners[b + 1] + corners[c + 1]) / 2f);
             storeSample(ca, (corners[c] + corners[a]) / 2f, (corners[c + 1] + corners[a + 1]) / 2f);
@@ -285,7 +299,9 @@ public final strictfp class OpacityMaps {
         }
     }
 
-    /** Samples an alpha texture to classify all microtriangles in one subdivided triangle. */
+    /**
+     * Samples an alpha texture to classify all microtriangles in one subdivided triangle.
+     */
     public static void opacityMapRasterize(
             byte[] result,
             int level,
@@ -298,7 +314,7 @@ public final strictfp class OpacityMaps {
             int pitch,
             int width,
             int height) {
-        int size = opacityMapEntrySize(level, states);
+        final int size = opacityMapEntrySize(level, states);
         validateTexture(width, height);
         require(
                 stride >= 1 && stride <= 4 && pitch >= stride * width,
@@ -316,10 +332,10 @@ public final strictfp class OpacityMaps {
                 Math.abs(
                                 (uv1[0] - uv0[0]) * (uv2[1] - uv0[1])
                                         - (uv2[0] - uv0[0]) * (uv1[1] - uv0[1]))
-                        * .5f
+                        * 0.5f
                         * ((float) width * height);
         float edge = (float) Math.sqrt(area) / (1 << level);
-        int edgeSamples = Math.min(7, Math.max(0, (int) (edge * .75f)));
+        int edgeSamples = Math.min(7, Math.max(0, (int) (edge * 0.75f)));
 
         Raster raster =
                 new Raster(
@@ -366,7 +382,9 @@ public final strictfp class OpacityMaps {
         return hash ^ (hash >>> 15);
     }
 
-    /** Deduplicates maps in place and replaces uniform maps with their negative special indices. */
+    /**
+     * Deduplicates maps in place and replaces uniform maps with their negative special indices.
+     */
     public static int opacityMapCompact(
             byte[] data,
             int dataSize,

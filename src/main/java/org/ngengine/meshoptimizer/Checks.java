@@ -1,5 +1,8 @@
 package org.ngengine.meshoptimizer;
 
+/**
+ * Validates mesh indices, record layouts and buffer capacities before processing.
+ */
 final class Checks {
     private Checks() {}
 

@@ -4,25 +4,27 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Overdraw optimization based on Sander, Nehab and Barczak (2007). */
+/**
+ * Overdraw optimization based on Sander, Nehab and Barczak (2007).
+ */
 public final strictfp class Overdraw {
     private static final int CACHE_SIZE = 16;
 
     private Overdraw() {}
 
     private static final class Cache {
-        final int[] timestamps;
-        int timestamp;
+        private final int[] timestamps;
+        private int timestamp;
 
-        Cache(int vertexCount) {
+        private Cache(int vertexCount) {
             timestamps = new int[vertexCount];
         }
 
-        void flush() {
+        private void flush() {
             timestamp += CACHE_SIZE + 1;
         }
 
-        int update(int[] indices, int face) {
+        private int update(int[] indices, int face) {
             int misses = 0;
             for (int i = face * 3; i < face * 3 + 3; i++) {
                 int vertex = indices[i];
@@ -35,7 +37,9 @@ public final strictfp class Overdraw {
         }
     }
 
-    /** Reorders a cache-optimized triangle list for reduced overdraw. Supports in-place use. */
+    /**
+     * Reorders a cache-optimized triangle list for reduced overdraw. Supports in-place use.
+     */
     public static void optimizeOverdraw(
             int[] destination,
             int[] indices,
@@ -46,7 +50,7 @@ public final strictfp class Overdraw {
             float threshold) {
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
-        int stride = Checks.positions(positions, vertexCount, positionStride);
+        final int stride = Checks.positions(positions, vertexCount, positionStride);
         require(destination.length >= indexCount, "Index destination too small");
         if (indexCount == 0) {
             return;
@@ -143,7 +147,9 @@ public final strictfp class Overdraw {
             int stride,
             int[] clusters,
             int clusterCount) {
-        float meshX = 0, meshY = 0, meshZ = 0;
+        float meshX = 0;
+        float meshY = 0;
+        float meshZ = 0;
         for (int i = 0; i < vertexCount; i++) {
             meshX += positions[i * stride];
             meshY += positions[i * stride + 1];
@@ -158,8 +164,12 @@ public final strictfp class Overdraw {
             int begin = clusters[cluster] * 3;
             int end = cluster + 1 < clusterCount ? clusters[cluster + 1] * 3 : indexCount;
             float areaSum = 0;
-            float centerX = 0, centerY = 0, centerZ = 0;
-            float normalX = 0, normalY = 0, normalZ = 0;
+            float centerX = 0;
+            float centerY = 0;
+            float centerZ = 0;
+            float normalX = 0;
+            float normalY = 0;
+            float normalZ = 0;
             for (int i = begin; i < end; i += 3) {
                 int a = indices[i] * stride;
                 int b = indices[i + 1] * stride;
@@ -185,7 +195,7 @@ public final strictfp class Overdraw {
                 areaSum += area;
             }
 
-            float inverseArea = areaSum == 0 ? 0 : 1 / areaSum;
+            final float inverseArea = areaSum == 0 ? 0 : 1 / areaSum;
             float length =
                     (float) Math.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
             float inverseLength = length == 0 ? 0 : 1 / length;

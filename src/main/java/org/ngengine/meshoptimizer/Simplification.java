@@ -5,42 +5,68 @@ import static org.ngengine.meshoptimizer.Checks.require;
 import java.util.Arrays;
 import java.util.BitSet;
 
-/** Topology-aware quadric edge collapse and connected-component simplification. */
+/**
+ * Topology-aware quadric edge collapse and connected-component simplification.
+ */
 public final strictfp class Simplification {
-    /** Preserves topological borders. */
+    /**
+     * Preserves topological borders.
+     */
     public static final int LOCK_BORDER = 1;
 
-    /** Operates on the indexed subset. */
+    /**
+     * Operates on the indexed subset.
+     */
     public static final int SPARSE = 1 << 1;
 
-    /** Uses absolute error units. */
+    /**
+     * Uses absolute error units.
+     */
     public static final int ERROR_ABSOLUTE = 1 << 2;
 
-    /** Prunes disconnected components. */
+    /**
+     * Prunes disconnected components.
+     */
     public static final int PRUNE = 1 << 3;
 
-    /** Promotes even triangle sizes and shapes. */
+    /**
+     * Promotes even triangle sizes and shapes.
+     */
     public static final int REGULARIZE = 1 << 4;
 
-    /** Allows collapses at unprotected attribute discontinuities. */
+    /**
+     * Allows collapses at unprotected attribute discontinuities.
+     */
     public static final int PERMISSIVE = 1 << 5;
 
-    /** Promotes even triangle sizes with a smaller regularization weight. */
+    /**
+     * Promotes even triangle sizes with a smaller regularization weight.
+     */
     public static final int REGULARIZE_LIGHT = 1 << 6;
 
-    /** Preserves folds between opposite-facing triangles. */
+    /**
+     * Preserves folds between opposite-facing triangles.
+     */
     public static final int PRESERVE_FOLDS = 1 << 7;
 
-    /** Clamps attribute error. */
+    /**
+     * Clamps attribute error.
+     */
     public static final int ERROR_CLAMPED = 1 << 8;
 
-    /** Prevents a vertex from moving. */
+    /**
+     * Prevents a vertex from moving.
+     */
     public static final int VERTEX_LOCK = 1;
 
-    /** Protects a discontinuity when using permissive mode. */
+    /**
+     * Protects a discontinuity when using permissive mode.
+     */
     public static final int VERTEX_PROTECT = 1 << 1;
 
-    /** Increases the chance that the vertex is preserved. */
+    /**
+     * Increases the chance that the vertex is preserved.
+     */
     public static final int VERTEX_PRIORITY = 1 << 2;
 
     private static final int UPDATE_POSITIONS = 1 << 29;
@@ -53,6 +79,10 @@ public final strictfp class Simplification {
     private static final int LOCKED = 5;
     private static final int[] NEXT = {1, 2, 0, 1};
     private static final int MAX_ATTRIBUTES = 32;
+    private static final int INTERPOLATION_PASSES = 5;
+    // Each seam contributes two directed edges.
+    private static final float SEAM_WEIGHT = 0.5f;
+    private static final float BORDER_WEIGHT = 10.0f;
 
     private static final boolean[][] CAN_COLLAPSE = {
         {true, true, true, true, true, true},
@@ -78,23 +108,23 @@ public final strictfp class Simplification {
     }
 
     private static final class ErrorState {
-        float result;
-        float vertex;
-        float nextComponent;
+        private float result;
+        private float vertex;
+        private float nextComponent;
     }
 
     private static final class EdgeAdjacency {
-        final int[] offsets;
-        final int[] next;
-        final int[] previous;
+        private final int[] offsets;
+        private final int[] next;
+        private final int[] previous;
 
-        EdgeAdjacency(int indexCount, int vertexCount) {
+        private EdgeAdjacency(int indexCount, int vertexCount) {
             offsets = new int[vertexCount + 1];
             next = new int[indexCount];
             previous = new int[indexCount];
         }
 
-        void update(int[] indices, int indexCount, int vertexCount, int[] remap) {
+        private void update(int[] indices, int indexCount, int vertexCount, int[] remap) {
             Arrays.fill(offsets, 0);
             for (int i = 0; i < indexCount; i++) {
                 int vertex = remap == null ? indices[i] : remap[indices[i]];
@@ -107,7 +137,9 @@ public final strictfp class Simplification {
                 offset += count;
             }
             for (int i = 0; i < indexCount; i += 3) {
-                int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                int a = indices[i];
+                int b = indices[i + 1];
+                int c = indices[i + 2];
                 if (remap != null) {
                     a = remap[a];
                     b = remap[b];
@@ -115,7 +147,7 @@ public final strictfp class Simplification {
                 }
                 int ai = offsets[a + 1]++;
                 int bi = offsets[b + 1]++;
-                int ci = offsets[c + 1]++;
+                final int ci = offsets[c + 1]++;
                 next[ai] = b;
                 previous[ai] = c;
                 next[bi] = c;
@@ -209,7 +241,11 @@ public final strictfp class Simplification {
         int count = adjacency.offsets[a + 1] - adjacency.offsets[a];
         int edgeOffset = adjacency.offsets[a];
 
-        for (int i = 0; i < count; ++i) if (adjacency.next[edgeOffset + i] == b) return true;
+        for (int i = 0; i < count; ++i) {
+            if (adjacency.next[edgeOffset + i] == b) {
+                return true;
+            }
+        }
 
         return false;
     }
@@ -222,8 +258,11 @@ public final strictfp class Simplification {
             int count = adjacency.offsets[v + 1] - adjacency.offsets[v];
             int edgeOffset = adjacency.offsets[v];
 
-            for (int i = 0; i < count; ++i)
-                if (remap[adjacency.next[edgeOffset + i]] == remap[b]) return true;
+            for (int i = 0; i < count; ++i) {
+                if (remap[adjacency.next[edgeOffset + i]] == remap[b]) {
+                    return true;
+                }
+            }
 
             v = wedge[v];
         } while (v != a);
@@ -250,11 +289,11 @@ public final strictfp class Simplification {
         // for border/seam by default
         // in permissive mode we also use it to guide complex-complex collapses, so we fill it for
         // all vertices
-        int[] openinc = loopback;
-        int[] openout = loop;
+        int[] incoming = loopback;
+        int[] outgoing = loop;
 
         for (int i = 0; i < vertexCount; ++i) {
-            int vertex = (i);
+            int vertex = i;
 
             int count = adjacency.offsets[vertex + 1] - adjacency.offsets[vertex];
             int edgeOffset = adjacency.offsets[vertex];
@@ -263,18 +302,13 @@ public final strictfp class Simplification {
                 int target = adjacency.next[edgeOffset + j];
 
                 if (target == vertex) {
-                    // degenerate triangles have two distinct edges instead of three, and the self
-                    // edge
-                    // is bi-directional by definition; this can break border/seam classification by
-                    // "closing"
-                    // the open edge from another triangle and falsely marking the vertex as
-                    // manifold
-                    // instead we mark the vertex as having >1 open edges which turns it into
-                    // locked/complex
-                    openinc[vertex] = openout[vertex] = vertex;
+                    // A self-edge can hide an open edge on an adjacent triangle. Mark both
+                    // directions as ambiguous so the vertex cannot be classified as manifold.
+                    outgoing[vertex] = vertex;
+                    incoming[vertex] = vertex;
                 } else if (!hasEdge(adjacency, target, vertex)) {
-                    openinc[target] = (openinc[target] == -1) ? vertex : target;
-                    openout[vertex] = (openout[vertex] == -1) ? target : vertex;
+                    incoming[target] = (incoming[target] == -1) ? vertex : target;
+                    outgoing[vertex] = (outgoing[vertex] == -1) ? target : vertex;
                 }
             }
         }
@@ -283,26 +317,21 @@ public final strictfp class Simplification {
             if (remap[i] == i) {
                 if (wedge[i] == i) {
                     // no attribute seam, need to check if it's manifold
-                    int openi = openinc[i], openo = openout[i];
+                    int incomingVertex = incoming[i];
+                    int outgoingVertex = outgoing[i];
 
-                    // note: we classify any vertices with no open edges as manifold
-                    // this is technically incorrect - if 4 triangles share an edge, we'll classify
-                    // vertices as manifold
-                    // it's unclear if this is a problem in practice
-                    if (openi == -1 && openo == -1) {
+                    // No open edges usually means manifold. This heuristic can miss cases
+                    // where four triangles share one edge.
+                    if (incomingVertex == -1 && outgoingVertex == -1) {
                         result[i] = MANIFOLD;
-                    } else if (openi != -1
-                            && openo != -1
-                            && remap[openi] == remap[openo]
-                            && openi != i) {
-                        // classify half-seams as seams (the branch below would mis-classify them as
-                        // borders)
-                        // half-seam is a single vertex that connects to both vertices of a
-                        // potential seam
-                        // treating these as seams allows collapsing the "full" seam vertex onto
-                        // them
+                    } else if (incomingVertex != -1
+                            && outgoingVertex != -1
+                            && remap[incomingVertex] == remap[outgoingVertex]
+                            && incomingVertex != i) {
+                        // A half-seam connects to both copies of a seam vertex. Treat it as
+                        // a seam so that the full seam can collapse onto it.
                         result[i] = SEAM;
-                    } else if (openi != i && openo != i) {
+                    } else if (incomingVertex != i && outgoingVertex != i) {
                         result[i] = BORDER;
                     } else {
                         result[i] = LOCKED;
@@ -310,22 +339,24 @@ public final strictfp class Simplification {
                 } else if (wedge[wedge[i]] == i) {
                     // attribute seam; need to distinguish between Seam and Locked
                     int w = wedge[i];
-                    int openiv = openinc[i], openov = openout[i];
-                    int openiw = openinc[w], openow = openout[w];
+                    int incomingVertex = incoming[i];
+                    int outgoingVertex = outgoing[i];
+                    int incomingWedge = incoming[w];
+                    int outgoingWedge = outgoing[w];
 
                     // seam should have one open half-edge for each vertex, and the edges need to
                     // "connect" - point to the same vertex post-remap
-                    if (openiv != -1
-                            && openiv != i
-                            && openov != -1
-                            && openov != i
-                            && openiw != -1
-                            && openiw != w
-                            && openow != -1
-                            && openow != w
-                            && remap[openiv] == remap[openow]
-                            && remap[openov] == remap[openiw]
-                            && remap[openiv] != remap[openov]) {
+                    if (incomingVertex != -1
+                            && incomingVertex != i
+                            && outgoingVertex != -1
+                            && outgoingVertex != i
+                            && incomingWedge != -1
+                            && incomingWedge != w
+                            && outgoingWedge != -1
+                            && outgoingWedge != w
+                            && remap[incomingVertex] == remap[outgoingWedge]
+                            && remap[outgoingVertex] == remap[incomingWedge]
+                            && remap[incomingVertex] != remap[outgoingVertex]) {
                         result[i] = SEAM;
                     } else {
                         // mismatched seam endpoints or disconnected seam; we don't have
@@ -343,8 +374,8 @@ public final strictfp class Simplification {
             }
         }
 
-        if ((options & PERMISSIVE) != 0)
-            for (int i = 0; i < vertexCount; ++i)
+        if ((options & PERMISSIVE) != 0) {
+            for (int i = 0; i < vertexCount; ++i) {
                 if (result[i] == SEAM || result[i] == LOCKED) {
                     if (remap[i] != i) {
                         // only process primary vertices; wedges will be updated to match the
@@ -353,7 +384,7 @@ public final strictfp class Simplification {
                         continue;
                     }
 
-                    int v = (i);
+                    int v = i;
 
                     // vertexLock may protect any wedge, not just the primary vertex, so we switch
                     // to complex only if no wedges are protected
@@ -371,7 +402,7 @@ public final strictfp class Simplification {
                         int edgeOffset = adjacency.offsets[v];
                         int count = adjacency.offsets[v + 1] - adjacency.offsets[v];
 
-                        for (int j = 0; j < count; ++j)
+                        for (int j = 0; j < count; ++j) {
                             border |=
                                     !hasEdge(
                                             adjacency,
@@ -379,6 +410,7 @@ public final strictfp class Simplification {
                                             v,
                                             remap,
                                             wedge);
+                        }
                         v = wedge[v];
                     } while (v != i);
 
@@ -386,32 +418,45 @@ public final strictfp class Simplification {
                     // border, so they need a separate tagging
                     result[i] = protect ? result[i] : (border ? FRINGE : COMPLEX);
                 }
+            }
+        }
 
         if (vertexLock != null) {
             // vertexLock may lock any wedge, not just the primary vertex, so we need to lock the
             // primary vertex and relock any wedges
             for (int i = 0; i < vertexCount; ++i) {
-                int ri = sparseRemap != null ? sparseRemap[i] : (i);
+                int ri = sparseRemap != null ? sparseRemap[i] : i;
 
-                if ((vertexLock[ri] & VERTEX_LOCK) != 0) result[remap[i]] = LOCKED;
+                if ((vertexLock[ri] & VERTEX_LOCK) != 0) {
+                    result[remap[i]] = LOCKED;
+                }
             }
 
-            for (int i = 0; i < vertexCount; ++i)
-                if (result[remap[i]] == LOCKED) result[i] = LOCKED;
+            for (int i = 0; i < vertexCount; ++i) {
+                if (result[remap[i]] == LOCKED) {
+                    result[i] = LOCKED;
+                }
+            }
         }
 
-        if ((options & LOCK_BORDER) != 0)
-            for (int i = 0; i < vertexCount; ++i)
-                if (result[i] == BORDER || result[i] == FRINGE) result[i] = LOCKED;
+        if ((options & LOCK_BORDER) != 0) {
+            for (int i = 0; i < vertexCount; ++i) {
+                if (result[i] == BORDER || result[i] == FRINGE) {
+                    result[i] = LOCKED;
+                }
+            }
+        }
     }
 
     private static final class Vector3 {
-        float x, y, z;
+        private float vx;
+        private float vy;
+        private float vz;
 
-        Vector3(float x, float y, float z) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
+        private Vector3(float x, float y, float z) {
+            this.vx = x;
+            this.vy = y;
+            this.vz = z;
         }
     }
 
@@ -428,7 +473,7 @@ public final strictfp class Simplification {
         float[] maxv = {-Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
 
         for (int i = 0; i < vertexCount; ++i) {
-            int ri = sparseRemap != null ? sparseRemap[i] : (i);
+            int ri = sparseRemap != null ? sparseRemap[i] : i;
             int offset = ri * vertexStrideFloat;
 
             if (result != null) {
@@ -447,19 +492,19 @@ public final strictfp class Simplification {
             }
         }
 
-        float extent = 0.f;
+        float extent = 0.0f;
 
         extent = (maxv[0] - minv[0]) < extent ? extent : (maxv[0] - minv[0]);
         extent = (maxv[1] - minv[1]) < extent ? extent : (maxv[1] - minv[1]);
         extent = (maxv[2] - minv[2]) < extent ? extent : (maxv[2] - minv[2]);
 
         if (result != null) {
-            float scale = extent == 0 ? 0.f : 1.f / extent;
+            float scale = extent == 0 ? 0.0f : 1.0f / extent;
 
             for (int i = 0; i < vertexCount; ++i) {
-                result[i].x = (result[i].x - minv[0]) * scale;
-                result[i].y = (result[i].y - minv[1]) * scale;
-                result[i].z = (result[i].z - minv[2]) * scale;
+                result[i].vx = (result[i].vx - minv[0]) * scale;
+                result[i].vy = (result[i].vy - minv[1]) * scale;
+                result[i].vz = (result[i].vz - minv[2]) * scale;
             }
         }
 
@@ -484,7 +529,7 @@ public final strictfp class Simplification {
         int vertexAttributesStrideFloat = vertexAttributesStride / Float.BYTES;
 
         for (int i = 0; i < vertexCount; ++i) {
-            int ri = sparseRemap != null ? sparseRemap[i] : (i);
+            int ri = sparseRemap != null ? sparseRemap[i] : i;
 
             for (int k = 0; k < attributeCount; ++k) {
                 int rk = attributeRemap[k];
@@ -516,21 +561,25 @@ public final strictfp class Simplification {
         int vertexAttributesStrideFloat = vertexAttributesStride / Float.BYTES;
 
         for (int i = 0; i < vertexCount; ++i) {
-            if (vertexUpdate[i] == 0) continue;
+            if (vertexUpdate[i] == 0) {
+                continue;
+            }
 
-            int ri = sparseRemap != null ? sparseRemap[i] : (i);
+            int ri = sparseRemap != null ? sparseRemap[i] : i;
 
             // updating externally locked vertices is not allowed
-            if (vertexLock != null && (vertexLock[ri] & VERTEX_LOCK) != 0) continue;
+            if (vertexLock != null && (vertexLock[ri] & VERTEX_LOCK) != 0) {
+                continue;
+            }
 
             // moving locked vertices may result in floating point drift
             if (vertexKind[i] != LOCKED) {
                 Vector3 p = vertexPositions[i];
                 int offset = ri * vertexPositionsStrideFloat;
 
-                vertexPositionsData[offset + 0] = p.x * vertexScale + vertexOffset[0];
-                vertexPositionsData[offset + 1] = p.y * vertexScale + vertexOffset[1];
-                vertexPositionsData[offset + 2] = p.z * vertexScale + vertexOffset[2];
+                vertexPositionsData[offset + 0] = p.vx * vertexScale + vertexOffset[0];
+                vertexPositionsData[offset + 1] = p.vy * vertexScale + vertexOffset[1];
+                vertexPositionsData[offset + 2] = p.vz * vertexScale + vertexOffset[2];
             }
 
             if (attributeCount != 0) {
@@ -548,16 +597,22 @@ public final strictfp class Simplification {
     }
 
     private static final class Quadric {
-        // a00*x^2 + a11*y^2 + a22*z^2 + 2*a10*xy + 2*a20*xz + 2*a21*yz + 2*b0*x + 2*b1*y + 2*b2*z +
-        // c
-        float a00, a11, a22;
-        float a10, a20, a21;
-        float b0, b1, b2, c;
-        float w;
+        // Coefficients of the symmetric quadratic form p^T A p + 2 b^T p + c.
+        private float a00;
+        private float a11;
+        private float a22;
+        private float a10;
+        private float a20;
+        private float a21;
+        private float b0;
+        private float b1;
+        private float b2;
+        private float constant;
+        private float weight;
 
-        Quadric() {}
+        private Quadric() {}
 
-        Quadric(Quadric from) {
+        private Quadric(Quadric from) {
             a00 = from.a00;
             a11 = from.a11;
             a22 = from.a22;
@@ -567,26 +622,40 @@ public final strictfp class Simplification {
             b0 = from.b0;
             b1 = from.b1;
             b2 = from.b2;
-            c = from.c;
-            w = from.w;
+            constant = from.constant;
+            weight = from.weight;
         }
 
-        void clear() {
-            a00 = a11 = a22 = a10 = a20 = a21 = b0 = b1 = b2 = c = w = 0;
+        private void clear() {
+            a00 = 0f;
+            a11 = 0f;
+            a22 = 0f;
+            a10 = 0f;
+            a20 = 0f;
+            a21 = 0f;
+            b0 = 0f;
+            b1 = 0f;
+            b2 = 0f;
+            constant = 0f;
+            weight = 0f;
         }
     }
 
     private static final class QuadricGrad {
         // gx*x + gy*y + gz*z + gw
-        float gx, gy, gz, gw;
+        private float gx;
+        private float gy;
+        private float gz;
+        private float gw;
     }
 
     private static final class Collapse {
-        int v0, v1;
-        boolean bidi;
-        float error;
+        private int v0;
+        private int v1;
+        private boolean bidi;
+        private float error;
 
-        void set(int v0, int v1, boolean bidi) {
+        private void set(int v0, int v1, boolean bidi) {
             this.v0 = v0;
             this.v1 = v1;
             this.bidi = bidi;
@@ -594,180 +663,181 @@ public final strictfp class Simplification {
     }
 
     private static float normalize(Vector3 v) {
-        float length = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        float length = sqrt(v.vx * v.vx + v.vy * v.vy + v.vz * v.vz);
 
         if (length > 0) {
-            v.x /= length;
-            v.y /= length;
-            v.z /= length;
+            v.vx /= length;
+            v.vy /= length;
+            v.vz /= length;
         }
 
         return length;
     }
 
-    private static void quadricAdd(Quadric Q, Quadric R) {
-        Q.a00 += R.a00;
-        Q.a11 += R.a11;
-        Q.a22 += R.a22;
-        Q.a10 += R.a10;
-        Q.a20 += R.a20;
-        Q.a21 += R.a21;
-        Q.b0 += R.b0;
-        Q.b1 += R.b1;
-        Q.b2 += R.b2;
-        Q.c += R.c;
-        Q.w += R.w;
+    private static void quadricAdd(Quadric quadric, Quadric other) {
+        quadric.a00 += other.a00;
+        quadric.a11 += other.a11;
+        quadric.a22 += other.a22;
+        quadric.a10 += other.a10;
+        quadric.a20 += other.a20;
+        quadric.a21 += other.a21;
+        quadric.b0 += other.b0;
+        quadric.b1 += other.b1;
+        quadric.b2 += other.b2;
+        quadric.constant += other.constant;
+        quadric.weight += other.weight;
     }
 
-    private static void quadricAdd(QuadricGrad G, QuadricGrad R) {
-        G.gx += R.gx;
-        G.gy += R.gy;
-        G.gz += R.gz;
-        G.gw += R.gw;
+    private static void quadricAdd(QuadricGrad gradient, QuadricGrad other) {
+        gradient.gx += other.gx;
+        gradient.gy += other.gy;
+        gradient.gz += other.gz;
+        gradient.gw += other.gw;
     }
 
     private static void quadricAdd(
-            QuadricGrad[] G, int target, QuadricGrad[] R, int source, int attributeCount) {
+            QuadricGrad[] gradients,
+            int target,
+            QuadricGrad[] otherGradients,
+            int source,
+            int attributeCount) {
         for (int k = 0; k < attributeCount; ++k) {
-            G[target + k].gx += R[source + k].gx;
-            G[target + k].gy += R[source + k].gy;
-            G[target + k].gz += R[source + k].gz;
-            G[target + k].gw += R[source + k].gw;
+            quadricAdd(gradients[target + k], otherGradients[source + k]);
         }
     }
 
-    private static float quadricEval(Quadric Q, Vector3 v) {
-        float rx = (Q.b0 + Q.a10 * v.y) * 2.f;
-        float ry = (Q.b1 + Q.a21 * v.z) * 2.f;
-        float rz = (Q.b2 + Q.a20 * v.x) * 2.f;
+    private static float quadricEval(Quadric quadric, Vector3 v) {
+        float rx = (quadric.b0 + quadric.a10 * v.vy) * 2.0f;
+        float ry = (quadric.b1 + quadric.a21 * v.vz) * 2.0f;
+        float rz = (quadric.b2 + quadric.a20 * v.vx) * 2.0f;
 
-        rx += Q.a00 * v.x;
-        ry += Q.a11 * v.y;
-        rz += Q.a22 * v.z;
+        rx += quadric.a00 * v.vx;
+        ry += quadric.a11 * v.vy;
+        rz += quadric.a22 * v.vz;
 
-        return Q.c + rx * v.x + ry * v.y + rz * v.z;
+        return quadric.constant + rx * v.vx + ry * v.vy + rz * v.vz;
     }
 
-    private static float quadricError(Quadric Q, Vector3 v) {
-        float r = quadricEval(Q, v);
-        float s = Q.w == 0.f ? 0.f : 1.f / Q.w;
+    private static float quadricError(Quadric quadric, Vector3 v) {
+        float r = quadricEval(quadric, v);
+        float s = quadric.weight == 0.0f ? 0.0f : 1.0f / quadric.weight;
 
         return Math.abs(r) * s;
     }
 
     private static float quadricError(
-            Quadric Q,
-            QuadricGrad[] G,
+            Quadric quadric,
+            QuadricGrad[] gradients,
             int gradientOffset,
             int attributeCount,
             Vector3 v,
             float[] va,
             int attributeOffset,
             boolean clamped) {
-        float r = quadricEval(Q, v);
+        float r = quadricEval(quadric, v);
 
         // see quadricFromAttributes for general derivation; here we need to add the parts of
         // (eval(pos) - attr)^2 that depend on attr
         for (int k = 0; k < attributeCount; ++k) {
             float a = va[attributeOffset + k];
             float g =
-                    v.x * G[gradientOffset + k].gx
-                            + v.y * G[gradientOffset + k].gy
-                            + v.z * G[gradientOffset + k].gz
-                            + G[gradientOffset + k].gw;
+                    v.vx * gradients[gradientOffset + k].gx
+                            + v.vy * gradients[gradientOffset + k].gy
+                            + v.vz * gradients[gradientOffset + k].gz
+                            + gradients[gradientOffset + k].gw;
 
-            r += a * (a * Q.w - 2 * g);
+            r += a * (a * quadric.weight - 2 * g);
         }
 
-        // note: unlike position error, we do not normalize by Q.w to retain edge scaling as
+        // note: unlike position error, we do not normalize by quadric.weight to retain edge scaling as
         // described in quadricFromAttributes
         // we do support clamping, with the error limited to the cumulative weight (= area), which
         // makes perceptual error map to position error more closely
         float e = Math.abs(r);
-        return clamped ? (e < Q.w ? e : Q.w) : e;
+        return clamped ? (e < quadric.weight ? e : quadric.weight) : e;
     }
 
-    private static void quadricFromPlane(Quadric Q, float a, float b, float c, float d, float w) {
+    private static void quadricFromPlane(Quadric quadric, float a, float b, float c, float d, float w) {
         float aw = a * w;
         float bw = b * w;
         float cw = c * w;
-        float dw = d * w;
+        final float dw = d * w;
 
-        Q.a00 = a * aw;
-        Q.a11 = b * bw;
-        Q.a22 = c * cw;
-        Q.a10 = a * bw;
-        Q.a20 = a * cw;
-        Q.a21 = b * cw;
-        Q.b0 = a * dw;
-        Q.b1 = b * dw;
-        Q.b2 = c * dw;
-        Q.c = d * dw;
-        Q.w = w;
+        quadric.a00 = a * aw;
+        quadric.a11 = b * bw;
+        quadric.a22 = c * cw;
+        quadric.a10 = a * bw;
+        quadric.a20 = a * cw;
+        quadric.a21 = b * cw;
+        quadric.b0 = a * dw;
+        quadric.b1 = b * dw;
+        quadric.b2 = c * dw;
+        quadric.constant = d * dw;
+        quadric.weight = w;
     }
 
-    private static void quadricFromPoint(Quadric Q, float x, float y, float z, float w) {
-        Q.a00 = Q.a11 = Q.a22 = w;
-        Q.a10 = Q.a20 = Q.a21 = 0;
-        Q.b0 = -x * w;
-        Q.b1 = -y * w;
-        Q.b2 = -z * w;
-        Q.c = (x * x + y * y + z * z) * w;
-        Q.w = w;
+    private static void quadricFromPoint(Quadric quadric, float x, float y, float z, float w) {
+        quadric.a00 = quadric.a11 = quadric.a22 = w;
+        quadric.a10 = quadric.a20 = quadric.a21 = 0;
+        quadric.b0 = -x * w;
+        quadric.b1 = -y * w;
+        quadric.b2 = -z * w;
+        quadric.constant = (x * x + y * y + z * z) * w;
+        quadric.weight = w;
     }
 
     private static void quadricFromTriangle(
-            Quadric Q, Vector3 p0, Vector3 p1, Vector3 p2, float weight) {
-        Vector3 p10 = new Vector3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
-        Vector3 p20 = new Vector3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
+            Quadric quadric, Vector3 p0, Vector3 p1, Vector3 p2, float weight) {
+        Vector3 p10 = new Vector3(p1.vx - p0.vx, p1.vy - p0.vy, p1.vz - p0.vz);
+        Vector3 p20 = new Vector3(p2.vx - p0.vx, p2.vy - p0.vy, p2.vz - p0.vz);
 
         // normal = cross(p1 - p0, p2 - p0)
         Vector3 normal =
                 new Vector3(
-                        p10.y * p20.z - p10.z * p20.y,
-                        p10.z * p20.x - p10.x * p20.z,
-                        p10.x * p20.y - p10.y * p20.x);
+                        p10.vy * p20.vz - p10.vz * p20.vy,
+                        p10.vz * p20.vx - p10.vx * p20.vz,
+                        p10.vx * p20.vy - p10.vy * p20.vx);
         float area = normalize(normal);
 
-        float distance = normal.x * p0.x + normal.y * p0.y + normal.z * p0.z;
+        float distance = normal.vx * p0.vx + normal.vy * p0.vy + normal.vz * p0.vz;
 
         // we use sqrt(area) so that the error is scaled linearly; this tends to improve silhouettes
-        quadricFromPlane(Q, normal.x, normal.y, normal.z, -distance, sqrt(area) * weight);
+        quadricFromPlane(quadric, normal.vx, normal.vy, normal.vz, -distance, sqrt(area) * weight);
     }
 
     private static void quadricFromTriangleEdge(
-            Quadric Q, Vector3 p0, Vector3 p1, Vector3 p2, float weight) {
-        Vector3 p10 = new Vector3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+            Quadric quadric, Vector3 p0, Vector3 p1, Vector3 p2, float weight) {
+        Vector3 p10 = new Vector3(p1.vx - p0.vx, p1.vy - p0.vy, p1.vz - p0.vz);
 
         // edge length; keep squared length around for projection correction
-        float lengthsq = p10.x * p10.x + p10.y * p10.y + p10.z * p10.z;
-        float length = sqrt(lengthsq);
+        float lengthSquared = p10.vx * p10.vx + p10.vy * p10.vy + p10.vz * p10.vz;
+        float length = sqrt(lengthSquared);
 
         // p20p = length of projection of p2-p0 onto p1-p0; note that p10 is unnormalized so we need
         // to correct it later
-        Vector3 p20 = new Vector3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
-        float p20p = p20.x * p10.x + p20.y * p10.y + p20.z * p10.z;
+        Vector3 p20 = new Vector3(p2.vx - p0.vx, p2.vy - p0.vy, p2.vz - p0.vz);
+        float p20p = p20.vx * p10.vx + p20.vy * p10.vy + p20.vz * p10.vz;
 
         // perp = perpendicular vector from p2 to line segment p1-p0
         // note: since p10 is unnormalized we need to correct the projection; we scale p20 instead
         // to take advantage of normalize below
         Vector3 perp =
                 new Vector3(
-                        p20.x * lengthsq - p10.x * p20p,
-                        p20.y * lengthsq - p10.y * p20p,
-                        p20.z * lengthsq - p10.z * p20p);
+                        p20.vx * lengthSquared - p10.vx * p20p,
+                        p20.vy * lengthSquared - p10.vy * p20p,
+                        p20.vz * lengthSquared - p10.vz * p20p);
         normalize(perp);
 
-        float distance = perp.x * p0.x + perp.y * p0.y + perp.z * p0.z;
+        float distance = perp.vx * p0.vx + perp.vy * p0.vy + perp.vz * p0.vz;
 
         // note: the weight is scaled linearly with edge length; this has to match the triangle
         // weight
-        quadricFromPlane(Q, perp.x, perp.y, perp.z, -distance, length * weight);
+        quadricFromPlane(quadric, perp.vx, perp.vy, perp.vz, -distance, length * weight);
     }
 
     private static void quadricFromAttributes(
-            Quadric Q,
-            QuadricGrad[] G,
+            Quadric quadric,
+            QuadricGrad[] gradients,
             Vector3 p0,
             Vector3 p1,
             Vector3 p2,
@@ -779,18 +849,18 @@ public final strictfp class Simplification {
         // for each attribute we want to encode the following function into the quadric:
         // (eval(pos) - attr)^2
         // where eval(pos) interpolates attribute across the triangle like so:
-        // eval(pos) = pos.x * gx + pos.y * gy + pos.z * gz + gw
+        // eval(pos) = pos.vx * gx + pos.vy * gy + pos.vz * gz + gw
         // where gx/gy/gz/gw are gradients
-        Vector3 p10 = new Vector3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
-        Vector3 p20 = new Vector3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
+        Vector3 p10 = new Vector3(p1.vx - p0.vx, p1.vy - p0.vy, p1.vz - p0.vz);
+        Vector3 p20 = new Vector3(p2.vx - p0.vx, p2.vy - p0.vy, p2.vz - p0.vz);
 
         // normal = cross(p1 - p0, p2 - p0)
         Vector3 normal =
                 new Vector3(
-                        p10.y * p20.z - p10.z * p20.y,
-                        p10.z * p20.x - p10.x * p20.z,
-                        p10.x * p20.y - p10.y * p20.x);
-        float area = sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z) * 0.5f;
+                        p10.vy * p20.vz - p10.vz * p20.vy,
+                        p10.vz * p20.vx - p10.vx * p20.vz,
+                        p10.vx * p20.vy - p10.vy * p20.vx);
+        float area = sqrt(normal.vx * normal.vx + normal.vy * normal.vy + normal.vz * normal.vz) * 0.5f;
 
         // quadric is weighted with the square of edge length (= area)
         // this equalizes the units with the positional error (which, after normalization, is a
@@ -810,30 +880,30 @@ public final strictfp class Simplification {
         // we need these only as variables for derivation of gradients
         Vector3 v0 = p10;
         Vector3 v1 = p20;
-        float d00 = v0.x * v0.x + v0.y * v0.y + v0.z * v0.z;
-        float d01 = v0.x * v1.x + v0.y * v1.y + v0.z * v1.z;
-        float d11 = v1.x * v1.x + v1.y * v1.y + v1.z * v1.z;
+        float d00 = v0.vx * v0.vx + v0.vy * v0.vy + v0.vz * v0.vz;
+        float d01 = v0.vx * v1.vx + v0.vy * v1.vy + v0.vz * v1.vz;
+        float d11 = v1.vx * v1.vx + v1.vy * v1.vy + v1.vz * v1.vz;
         float denom = d00 * d11 - d01 * d01;
-        float denomr = denom == 0 ? 0.f : 1.f / denom;
+        float denomr = denom == 0 ? 0.0f : 1.0f / denom;
 
         // precompute gradient factors
         // these are derived by directly computing derivative of eval(pos) = a0 * u + a1 * v + a2 *
         // w and factoring out expressions that are shared between attributes
-        float gx1 = (d11 * v0.x - d01 * v1.x) * denomr;
-        float gx2 = (d00 * v1.x - d01 * v0.x) * denomr;
-        float gy1 = (d11 * v0.y - d01 * v1.y) * denomr;
-        float gy2 = (d00 * v1.y - d01 * v0.y) * denomr;
-        float gz1 = (d11 * v0.z - d01 * v1.z) * denomr;
-        float gz2 = (d00 * v1.z - d01 * v0.z) * denomr;
+        float gx1 = (d11 * v0.vx - d01 * v1.vx) * denomr;
+        float gx2 = (d00 * v1.vx - d01 * v0.vx) * denomr;
+        float gy1 = (d11 * v0.vy - d01 * v1.vy) * denomr;
+        float gy2 = (d00 * v1.vy - d01 * v0.vy) * denomr;
+        float gz1 = (d11 * v0.vz - d01 * v1.vz) * denomr;
+        float gz2 = (d00 * v1.vz - d01 * v0.vz) * denomr;
 
-        Q.clear();
+        quadric.clear();
 
-        Q.w = w;
+        quadric.weight = w;
 
         for (int k = 0; k < attributeCount; ++k) {
-            float a0 = attributes[offset0 + k],
-                    a1 = attributes[offset1 + k],
-                    a2 = attributes[offset2 + k];
+            float a0 = attributes[offset0 + k];
+            float a1 = attributes[offset1 + k];
+            float a2 = attributes[offset2 + k];
 
             // compute gradient of eval(pos) for x/y/z/w
             // the formulas below are obtained by directly computing derivative of eval(pos) = a0 *
@@ -841,61 +911,67 @@ public final strictfp class Simplification {
             float gx = gx1 * (a1 - a0) + gx2 * (a2 - a0);
             float gy = gy1 * (a1 - a0) + gy2 * (a2 - a0);
             float gz = gz1 * (a1 - a0) + gz2 * (a2 - a0);
-            float gw = a0 - p0.x * gx - p0.y * gy - p0.z * gz;
+            final float gw = a0 - p0.vx * gx - p0.vy * gy - p0.vz * gz;
 
             // quadric encodes (eval(pos)-attr)^2; this means that the resulting expansion needs to
-            // compute, for example, pos.x * pos.y * K
-            // since quadrics already encode factors for pos.x * pos.y, we can accumulate almost
+            // compute, for example, pos.vx * pos.vy * K
+            // since quadrics already encode factors for pos.vx * pos.vy, we can accumulate almost
             // everything in basic quadric fields
             // note: for simplicity we scale all factors by weight here instead of outside the loop
-            Q.a00 += w * (gx * gx);
-            Q.a11 += w * (gy * gy);
-            Q.a22 += w * (gz * gz);
+            quadric.a00 += w * (gx * gx);
+            quadric.a11 += w * (gy * gy);
+            quadric.a22 += w * (gz * gz);
 
-            Q.a10 += w * (gy * gx);
-            Q.a20 += w * (gz * gx);
-            Q.a21 += w * (gz * gy);
+            quadric.a10 += w * (gy * gx);
+            quadric.a20 += w * (gz * gx);
+            quadric.a21 += w * (gz * gy);
 
-            Q.b0 += w * (gx * gw);
-            Q.b1 += w * (gy * gw);
-            Q.b2 += w * (gz * gw);
+            quadric.b0 += w * (gx * gw);
+            quadric.b1 += w * (gy * gw);
+            quadric.b2 += w * (gz * gw);
 
-            Q.c += w * (gw * gw);
+            quadric.constant += w * (gw * gw);
 
             // the only remaining sum components are ones that depend on attr; these will be added
             // during error evaluation, see quadricError
-            G[k].gx = w * gx;
-            G[k].gy = w * gy;
-            G[k].gz = w * gz;
-            G[k].gw = w * gw;
+            gradients[k].gx = w * gx;
+            gradients[k].gy = w * gy;
+            gradients[k].gz = w * gz;
+            gradients[k].gw = w * gw;
         }
     }
 
-    private static void quadricVolumeGradient(QuadricGrad G, Vector3 p0, Vector3 p1, Vector3 p2) {
-        Vector3 p10 = new Vector3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
-        Vector3 p20 = new Vector3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
+    private static void quadricVolumeGradient(QuadricGrad gradient, Vector3 p0, Vector3 p1, Vector3 p2) {
+        Vector3 p10 = new Vector3(p1.vx - p0.vx, p1.vy - p0.vy, p1.vz - p0.vz);
+        Vector3 p20 = new Vector3(p2.vx - p0.vx, p2.vy - p0.vy, p2.vz - p0.vz);
 
         // normal = cross(p1 - p0, p2 - p0)
         Vector3 normal =
                 new Vector3(
-                        p10.y * p20.z - p10.z * p20.y,
-                        p10.z * p20.x - p10.x * p20.z,
-                        p10.x * p20.y - p10.y * p20.x);
+                        p10.vy * p20.vz - p10.vz * p20.vy,
+                        p10.vz * p20.vx - p10.vx * p20.vz,
+                        p10.vx * p20.vy - p10.vy * p20.vx);
         float area = normalize(normal) * 0.5f;
 
-        G.gx = normal.x * area;
-        G.gy = normal.y * area;
-        G.gz = normal.z * area;
-        G.gw = (-p0.x * normal.x - p0.y * normal.y - p0.z * normal.z) * area;
+        gradient.gx = normal.vx * area;
+        gradient.gy = normal.vy * area;
+        gradient.gz = normal.vz * area;
+        gradient.gw = (-p0.vx * normal.vx - p0.vy * normal.vy - p0.vz * normal.vz) * area;
     }
 
-    private static boolean quadricSolve(Vector3 p, Quadric Q, QuadricGrad GV) {
+    private static boolean quadricSolve(Vector3 p, Quadric quadric, QuadricGrad volumeGradient) {
         // solve A*p = -b where A is the quadric matrix and b is the linear term
-        float a00 = Q.a00, a11 = Q.a11, a22 = Q.a22;
-        float a10 = Q.a10, a20 = Q.a20, a21 = Q.a21;
-        float x0 = -Q.b0, x1 = -Q.b1, x2 = -Q.b2;
+        float a00 = quadric.a00;
+        float a11 = quadric.a11;
+        float a22 = quadric.a22;
+        float a10 = quadric.a10;
+        float a20 = quadric.a20;
+        float a21 = quadric.a21;
+        float x0 = -quadric.b0;
+        float x1 = -quadric.b1;
+        float x2 = -quadric.b2;
 
-        float eps = 1e-6f * Q.w;
+        float eps = 1e-6f * quadric.weight;
 
         // LDL decomposition: A = LDL^T
         float d0 = a00;
@@ -918,20 +994,22 @@ public final strictfp class Simplification {
         float z1 = y1 / d1;
         float z2 = y2 / d2;
 
-        // augment system with linear constraint GV using Lagrange multiplier
-        float a30 = GV.gx, a31 = GV.gy, a32 = GV.gz;
-        float x3 = -GV.gw;
+        // augment system with linear constraint volumeGradient using Lagrange multiplier
+        float a30 = volumeGradient.gx;
+        float a31 = volumeGradient.gy;
+        float a32 = volumeGradient.gz;
+        float x3 = -volumeGradient.gw;
 
         float l30 = a30 / d0;
         float dl31 = a31 - a30 * l10;
         float l31 = dl31 / d1;
         float dl32 = a32 - a30 * l20 - dl31 * l21;
         float l32 = dl32 / d2;
-        float d3 = 0.f - a30 * l30 - dl31 * l31 - dl32 * l32;
+        float d3 = 0.0f - a30 * l30 - dl31 * l31 - dl32 * l32;
 
         float y3 = x3 - l30 * y0 - l31 * y1 - l32 * y2;
         float z3 =
-                Math.abs(d3) > eps ? y3 / d3 : 0.f; // if d3 is zero, we can ignore the constraint
+                Math.abs(d3) > eps ? y3 / d3 : 0.0f; // if d3 is zero, we can ignore the constraint
 
         // substitute L^T*p = z
         float lambda = z3;
@@ -939,43 +1017,47 @@ public final strictfp class Simplification {
         float py = z1 - l21 * pz - l31 * lambda;
         float px = z0 - l10 * py - l20 * pz - l30 * lambda;
 
-        p.x = px;
-        p.y = py;
-        p.z = pz;
+        p.vx = px;
+        p.vy = py;
+        p.vz = pz;
 
         return Math.abs(d0) > eps && Math.abs(d1) > eps && Math.abs(d2) > eps;
     }
 
     private static void quadricReduceAttributes(
-            Quadric Q, Quadric A, QuadricGrad[] G, int gradientOffset, int attributeCount) {
+            Quadric quadric,
+            Quadric attributeQuadric,
+            QuadricGrad[] gradients,
+            int gradientOffset,
+            int attributeCount) {
         // update vertex quadric with attribute quadric; multiply by vertex weight to minimize
         // normalized error
-        Q.a00 += A.a00 * Q.w;
-        Q.a11 += A.a11 * Q.w;
-        Q.a22 += A.a22 * Q.w;
-        Q.a10 += A.a10 * Q.w;
-        Q.a20 += A.a20 * Q.w;
-        Q.a21 += A.a21 * Q.w;
-        Q.b0 += A.b0 * Q.w;
-        Q.b1 += A.b1 * Q.w;
-        Q.b2 += A.b2 * Q.w;
+        quadric.a00 += attributeQuadric.a00 * quadric.weight;
+        quadric.a11 += attributeQuadric.a11 * quadric.weight;
+        quadric.a22 += attributeQuadric.a22 * quadric.weight;
+        quadric.a10 += attributeQuadric.a10 * quadric.weight;
+        quadric.a20 += attributeQuadric.a20 * quadric.weight;
+        quadric.a21 += attributeQuadric.a21 * quadric.weight;
+        quadric.b0 += attributeQuadric.b0 * quadric.weight;
+        quadric.b1 += attributeQuadric.b1 * quadric.weight;
+        quadric.b2 += attributeQuadric.b2 * quadric.weight;
 
-        float iaw = A.w == 0 ? 0.f : Q.w / A.w;
+        float iaw = attributeQuadric.weight == 0 ? 0.0f : quadric.weight / attributeQuadric.weight;
 
         // update linear system based on attribute gradients (BB^T/a)
         for (int k = 0; k < attributeCount; ++k) {
-            QuadricGrad g = G[gradientOffset + k];
+            QuadricGrad g = gradients[gradientOffset + k];
 
-            Q.a00 -= (g.gx * g.gx) * iaw;
-            Q.a11 -= (g.gy * g.gy) * iaw;
-            Q.a22 -= (g.gz * g.gz) * iaw;
-            Q.a10 -= (g.gx * g.gy) * iaw;
-            Q.a20 -= (g.gx * g.gz) * iaw;
-            Q.a21 -= (g.gy * g.gz) * iaw;
+            quadric.a00 -= (g.gx * g.gx) * iaw;
+            quadric.a11 -= (g.gy * g.gy) * iaw;
+            quadric.a22 -= (g.gz * g.gz) * iaw;
+            quadric.a10 -= (g.gx * g.gy) * iaw;
+            quadric.a20 -= (g.gx * g.gz) * iaw;
+            quadric.a21 -= (g.gy * g.gz) * iaw;
 
-            Q.b0 -= (g.gx * g.gw) * iaw;
-            Q.b1 -= (g.gy * g.gw) * iaw;
-            Q.b2 -= (g.gz * g.gw) * iaw;
+            quadric.b0 -= (g.gx * g.gw) * iaw;
+            quadric.b1 -= (g.gy * g.gw) * iaw;
+            quadric.b2 -= (g.gz * g.gw) * iaw;
         }
     }
 
@@ -986,27 +1068,27 @@ public final strictfp class Simplification {
             int indexCount,
             Vector3[] vertexPositions,
             int[] remap) {
-        Quadric Q = new Quadric();
-        QuadricGrad GV = new QuadricGrad();
+        Quadric quadric = new Quadric();
+        QuadricGrad volumeGradient = new QuadricGrad();
         for (int i = 0; i < indexCount; i += 3) {
             int i0 = indices[i + 0];
             int i1 = indices[i + 1];
             int i2 = indices[i + 2];
 
             quadricFromTriangle(
-                    Q, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2], 1.f);
+                    quadric, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2], 1.0f);
 
-            quadricAdd(vertexQuadrics[remap[i0]], Q);
-            quadricAdd(vertexQuadrics[remap[i1]], Q);
-            quadricAdd(vertexQuadrics[remap[i2]], Q);
+            quadricAdd(vertexQuadrics[remap[i0]], quadric);
+            quadricAdd(vertexQuadrics[remap[i1]], quadric);
+            quadricAdd(vertexQuadrics[remap[i2]], quadric);
 
             if (volumeGradients != null) {
                 quadricVolumeGradient(
-                        GV, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2]);
+                        volumeGradient, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2]);
 
-                quadricAdd(volumeGradients[remap[i0]], GV);
-                quadricAdd(volumeGradients[remap[i1]], GV);
-                quadricAdd(volumeGradients[remap[i2]], GV);
+                quadricAdd(volumeGradients[remap[i0]], volumeGradient);
+                quadricAdd(volumeGradients[remap[i1]], volumeGradient);
+                quadricAdd(volumeGradients[remap[i2]], volumeGradient);
             }
         }
     }
@@ -1019,7 +1101,7 @@ public final strictfp class Simplification {
             byte[] vertexLock,
             int[] sparseRemap,
             int options) {
-        Quadric Q = new Quadric();
+        Quadric quadric = new Quadric();
         // by default, we use a very small weight to improve triangulation and numerical stability
         // without affecting the shape or error
         float factor =
@@ -1028,19 +1110,21 @@ public final strictfp class Simplification {
                         : (((options & REGULARIZE) != 0) ? 1e-1f : 1e-7f);
 
         for (int i = 0; i < vertexCount; ++i) {
-            if (remap[i] != i) continue;
+            if (remap[i] != i) {
+                continue;
+            }
 
             // increase regularization weight for vertices marked as priority; for now we only
             // examine the primary vertex
-            int ri = sparseRemap != null ? sparseRemap[i] : (i);
+            int ri = sparseRemap != null ? sparseRemap[i] : i;
             boolean priority = vertexLock != null && (vertexLock[ri] & VERTEX_PRIORITY) != 0;
 
             Vector3 p = vertexPositions[i];
-            float w = vertexQuadrics[i].w * (priority ? 1.0f : factor);
+            float w = vertexQuadrics[i].weight * (priority ? 1.0f : factor);
 
-            quadricFromPoint(Q, p.x, p.y, p.z, w);
+            quadricFromPoint(quadric, p.vx, p.vy, p.vz, w);
 
-            quadricAdd(vertexQuadrics[i], Q);
+            quadricAdd(vertexQuadrics[i], quadric);
         }
     }
 
@@ -1053,8 +1137,8 @@ public final strictfp class Simplification {
             int[] vertexKind,
             int[] loop,
             int[] loopback) {
-        Quadric Q = new Quadric();
-        Quadric QT = new Quadric();
+        Quadric quadric = new Quadric();
+        Quadric triangleQuadric = new Quadric();
         for (int i = 0; i < indexCount; i += 3) {
 
             for (int e = 0; e < 3; ++e) {
@@ -1065,7 +1149,9 @@ public final strictfp class Simplification {
                 int k1 = vertexKind[i1];
 
                 // early out: manifold vertices never lie on a border
-                if (k0 == MANIFOLD || k1 == MANIFOLD) continue;
+                if (k0 == MANIFOLD || k1 == MANIFOLD) {
+                    continue;
+                }
 
                 // one of the vertices must be border/seam/fringe; additional checks help validate
                 // the border
@@ -1074,42 +1160,47 @@ public final strictfp class Simplification {
                         && k0 != FRINGE
                         && k1 != BORDER
                         && k1 != SEAM
-                        && k1 != FRINGE) continue;
+                        && k1 != FRINGE) {
+                    continue;
+                }
 
                 // if i0/i1 are border/seam we check if they are on the same edge loop
                 // note that we need to add the error even for edges that connect e.g. border &
                 // locked
                 // if we don't do that, the adjacent border->border edge won't have correct errors
                 // for corners
-                if ((k0 == BORDER || k0 == SEAM) && loop[i0] != i1) continue;
+                if ((k0 == BORDER || k0 == SEAM) && loop[i0] != i1) {
+                    continue;
+                }
 
-                if ((k1 == BORDER || k1 == SEAM) && loopback[i1] != i0) continue;
+                if ((k1 == BORDER || k1 == SEAM) && loopback[i1] != i0) {
+                    continue;
+                }
 
                 // fringe vertices don't have proper edge loops, so we need to add edge quadrics to
                 // fringe-fringe or fringe-locked edges
                 // note that border-fringe edges are still processed, guarded by the loop check
                 // above
-                if ((k0 == FRINGE || k1 == FRINGE) && (k0 == COMPLEX || k1 == COMPLEX)) continue;
+                if ((k0 == FRINGE || k1 == FRINGE) && (k0 == COMPLEX || k1 == COMPLEX)) {
+                    continue;
+                }
 
                 int i2 = indices[i + NEXT[e + 1]];
 
                 // we try hard to maintain border edge geometry; seam edges can move more freely
                 // due to topological restrictions on collapses, seam quadrics slightly improve
                 // collapse structure but aren't critical
-                float kEdgeWeightSeam = 0.5f; // applied twice due to opposite edges
-                float kEdgeWeightBorder = 10.f;
-
-                float edgeWeight = (k0 == SEAM || k1 == SEAM) ? kEdgeWeightSeam : kEdgeWeightBorder;
+                float edgeWeight = (k0 == SEAM || k1 == SEAM) ? SEAM_WEIGHT : BORDER_WEIGHT;
 
                 quadricFromTriangleEdge(
-                        Q,
+                        quadric,
                         vertexPositions[i0],
                         vertexPositions[i1],
                         vertexPositions[i2],
                         edgeWeight);
 
                 quadricFromTriangle(
-                        QT,
+                        triangleQuadric,
                         vertexPositions[i0],
                         vertexPositions[i1],
                         vertexPositions[i2],
@@ -1117,11 +1208,11 @@ public final strictfp class Simplification {
 
                 // mix edge quadric with triangle quadric to stabilize collapses in both directions;
                 // both quadrics inherit edge weight so that their error is added
-                QT.w = 0;
-                quadricAdd(Q, QT);
+                triangleQuadric.weight = 0;
+                quadricAdd(quadric, triangleQuadric);
 
-                quadricAdd(vertexQuadrics[remap[i0]], Q);
-                quadricAdd(vertexQuadrics[remap[i1]], Q);
+                quadricAdd(vertexQuadrics[remap[i0]], quadric);
+                quadricAdd(vertexQuadrics[remap[i1]], quadric);
             }
         }
     }
@@ -1135,9 +1226,11 @@ public final strictfp class Simplification {
             int count = adjacency.offsets[v + 1] - adjacency.offsets[v];
             int edgeOffset = adjacency.offsets[v];
 
-            for (int i = 0; i < count; ++i)
-                if (remap[adjacency.next[edgeOffset + i]] == remap[b])
+            for (int i = 0; i < count; ++i) {
+                if (remap[adjacency.next[edgeOffset + i]] == remap[b]) {
                     r = (r == -1) ? adjacency.previous[edgeOffset + i] : a;
+                }
+            }
 
             v = wedge[v];
         } while (v != a);
@@ -1153,69 +1246,76 @@ public final strictfp class Simplification {
             int vertexCount,
             int[] remap,
             int[] wedge) {
-        Quadric Q = new Quadric();
-        Quadric QO = new Quadric();
-        for (int i0 = 0; i0 < vertexCount; ++i0)
+        Quadric quadric = new Quadric();
+        Quadric oppositeQuadric = new Quadric();
+        for (int i0 = 0; i0 < vertexCount; ++i0) {
             for (int i = adjacency.offsets[i0]; i < adjacency.offsets[i0 + 1]; ++i) {
                 int i1 = adjacency.next[i];
                 int i2 = adjacency.previous[i];
 
                 // since we only process paired edges each edge should occur twice; skip redundant
                 // edges
-                if (remap[i1] > remap[i0]) continue;
+                if (remap[i1] > remap[i0]) {
+                    continue;
+                }
 
-                int i3 = oppositeVertex(adjacency, i1, (i0), remap, wedge);
+                int i3 = oppositeVertex(adjacency, i1, i0, remap, wedge);
 
-                if (i3 == -1) continue;
+                if (i3 == -1) {
+                    continue;
+                }
 
                 Vector3 p10 =
                         new Vector3(
-                                vertexPositions[i1].x - vertexPositions[i0].x,
-                                vertexPositions[i1].y - vertexPositions[i0].y,
-                                vertexPositions[i1].z - vertexPositions[i0].z);
+                                vertexPositions[i1].vx - vertexPositions[i0].vx,
+                                vertexPositions[i1].vy - vertexPositions[i0].vy,
+                                vertexPositions[i1].vz - vertexPositions[i0].vz);
                 Vector3 p20 =
                         new Vector3(
-                                vertexPositions[i2].x - vertexPositions[i0].x,
-                                vertexPositions[i2].y - vertexPositions[i0].y,
-                                vertexPositions[i2].z - vertexPositions[i0].z);
+                                vertexPositions[i2].vx - vertexPositions[i0].vx,
+                                vertexPositions[i2].vy - vertexPositions[i0].vy,
+                                vertexPositions[i2].vz - vertexPositions[i0].vz);
                 Vector3 p30 =
                         new Vector3(
-                                vertexPositions[i3].x - vertexPositions[i0].x,
-                                vertexPositions[i3].y - vertexPositions[i0].y,
-                                vertexPositions[i3].z - vertexPositions[i0].z);
+                                vertexPositions[i3].vx - vertexPositions[i0].vx,
+                                vertexPositions[i3].vy - vertexPositions[i0].vy,
+                                vertexPositions[i3].vz - vertexPositions[i0].vz);
 
                 Vector3 normal =
                         new Vector3(
-                                p10.y * p20.z - p10.z * p20.y,
-                                p10.z * p20.x - p10.x * p20.z,
-                                p10.x * p20.y - p10.y * p20.x);
+                                p10.vy * p20.vz - p10.vz * p20.vy,
+                                p10.vz * p20.vx - p10.vx * p20.vz,
+                                p10.vx * p20.vy - p10.vy * p20.vx);
                 Vector3 opposite =
                         new Vector3(
-                                p30.y * p10.z - p30.z * p10.y,
-                                p30.z * p10.x - p30.x * p10.z,
-                                p30.x * p10.y - p30.y * p10.x);
-                float nl = sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+                                p30.vy * p10.vz - p30.vz * p10.vy,
+                                p30.vz * p10.vx - p30.vx * p10.vz,
+                                p30.vx * p10.vy - p30.vy * p10.vx);
+                float nl = sqrt(normal.vx * normal.vx + normal.vy * normal.vy + normal.vz * normal.vz);
                 float ol =
                         sqrt(
-                                opposite.x * opposite.x
-                                        + opposite.y * opposite.y
-                                        + opposite.z * opposite.z);
+                                opposite.vx * opposite.vx
+                                        + opposite.vy * opposite.vy
+                                        + opposite.vz * opposite.vz);
 
                 // identify folds by checking dihedral angle against a somewhat arbitrary ~30 degree
                 // cutoff
-                if (normal.x * opposite.x + normal.y * opposite.y + normal.z * opposite.z
-                        >= -0.85f * nl * ol) continue;
+                if (normal.vx * opposite.vx + normal.vy * opposite.vy + normal.vz * opposite.vz
+                        >= -0.85f * nl * ol) {
+                    continue;
+                }
 
                 // use both triangles for symmetry since we won't visit this edge again
                 quadricFromTriangleEdge(
-                        Q, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2], 1.f);
+                        quadric, vertexPositions[i0], vertexPositions[i1], vertexPositions[i2], 1.0f);
                 quadricFromTriangleEdge(
-                        QO, vertexPositions[i0], vertexPositions[i1], vertexPositions[i3], 1.f);
-                quadricAdd(Q, QO);
+                        oppositeQuadric, vertexPositions[i0], vertexPositions[i1], vertexPositions[i3], 1.0f);
+                quadricAdd(quadric, oppositeQuadric);
 
-                quadricAdd(vertexQuadrics[remap[i0]], Q);
-                quadricAdd(vertexQuadrics[remap[i1]], Q);
+                quadricAdd(vertexQuadrics[remap[i0]], quadric);
+                quadricAdd(vertexQuadrics[remap[i1]], quadric);
             }
+        }
     }
 
     private static void fillAttributeQuadrics(
@@ -1226,16 +1326,16 @@ public final strictfp class Simplification {
             Vector3[] vertexPositions,
             float[] vertexAttributes,
             int attributeCount) {
-        Quadric QA = new Quadric();
-        QuadricGrad[] G = createGradients(attributeCount);
+        Quadric attributeQuadric = new Quadric();
+        QuadricGrad[] gradients = createGradients(attributeCount);
         for (int i = 0; i < indexCount; i += 3) {
             int i0 = indices[i + 0];
             int i1 = indices[i + 1];
             int i2 = indices[i + 2];
 
             quadricFromAttributes(
-                    QA,
-                    G,
+                    attributeQuadric,
+                    gradients,
                     vertexPositions[i0],
                     vertexPositions[i1],
                     vertexPositions[i2],
@@ -1245,36 +1345,36 @@ public final strictfp class Simplification {
                     i2 * attributeCount,
                     attributeCount);
 
-            quadricAdd(attributeQuadrics[i0], QA);
-            quadricAdd(attributeQuadrics[i1], QA);
-            quadricAdd(attributeQuadrics[i2], QA);
+            quadricAdd(attributeQuadrics[i0], attributeQuadric);
+            quadricAdd(attributeQuadrics[i1], attributeQuadric);
+            quadricAdd(attributeQuadrics[i2], attributeQuadric);
 
-            quadricAdd(attributeGradients, i0 * attributeCount, G, 0, attributeCount);
-            quadricAdd(attributeGradients, i1 * attributeCount, G, 0, attributeCount);
-            quadricAdd(attributeGradients, i2 * attributeCount, G, 0, attributeCount);
+            quadricAdd(attributeGradients, i0 * attributeCount, gradients, 0, attributeCount);
+            quadricAdd(attributeGradients, i1 * attributeCount, gradients, 0, attributeCount);
+            quadricAdd(attributeGradients, i2 * attributeCount, gradients, 0, attributeCount);
         }
     }
 
     // does triangle ABC flip when C is replaced with D?
     private static boolean hasTriangleFlip(Vector3 a, Vector3 b, Vector3 c, Vector3 d) {
-        Vector3 eb = new Vector3(b.x - a.x, b.y - a.y, b.z - a.z);
-        Vector3 ec = new Vector3(c.x - a.x, c.y - a.y, c.z - a.z);
-        Vector3 ed = new Vector3(d.x - a.x, d.y - a.y, d.z - a.z);
+        Vector3 eb = new Vector3(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz);
+        Vector3 ec = new Vector3(c.vx - a.vx, c.vy - a.vy, c.vz - a.vz);
+        Vector3 ed = new Vector3(d.vx - a.vx, d.vy - a.vy, d.vz - a.vz);
 
         Vector3 nbc =
                 new Vector3(
-                        eb.y * ec.z - eb.z * ec.y,
-                        eb.z * ec.x - eb.x * ec.z,
-                        eb.x * ec.y - eb.y * ec.x);
+                        eb.vy * ec.vz - eb.vz * ec.vy,
+                        eb.vz * ec.vx - eb.vx * ec.vz,
+                        eb.vx * ec.vy - eb.vy * ec.vx);
         Vector3 nbd =
                 new Vector3(
-                        eb.y * ed.z - eb.z * ed.y,
-                        eb.z * ed.x - eb.x * ed.z,
-                        eb.x * ed.y - eb.y * ed.x);
+                        eb.vy * ed.vz - eb.vz * ed.vy,
+                        eb.vz * ed.vx - eb.vx * ed.vz,
+                        eb.vx * ed.vy - eb.vy * ed.vx);
 
-        float ndp = nbc.x * nbd.x + nbc.y * nbd.y + nbc.z * nbd.z;
-        float abc = nbc.x * nbc.x + nbc.y * nbc.y + nbc.z * nbc.z;
-        float abd = nbd.x * nbd.x + nbd.y * nbd.y + nbd.z * nbd.z;
+        float ndp = nbc.vx * nbd.vx + nbc.vy * nbd.vy + nbc.vz * nbd.vz;
+        float abc = nbc.vx * nbc.vx + nbc.vy * nbc.vy + nbc.vz * nbc.vz;
+        float abd = nbd.vx * nbd.vx + nbd.vy * nbd.vy + nbd.vz * nbd.vz;
 
         // scale is cos(angle); somewhat arbitrarily set to ~75 degrees
         // note that the "pure" check is ndp <= 0 (90 degree cutoff) but that allows flipping
@@ -1303,10 +1403,14 @@ public final strictfp class Simplification {
 
             // skip triangles that will get collapsed by i0->i1 collapse or already got collapsed
             // previously
-            if (a == i1 || b == i1 || a == b) continue;
+            if (a == i1 || b == i1 || a == b) {
+                continue;
+            }
 
             // early-out when at least one triangle flips due to a collapse
-            if (hasTriangleFlip(vertexPositions[a], vertexPositions[b], v0, v1)) return true;
+            if (hasTriangleFlip(vertexPositions[a], vertexPositions[b], v0, v1)) {
+                return true;
+            }
         }
 
         return false;
@@ -1320,9 +1424,12 @@ public final strictfp class Simplification {
         int count = adjacency.offsets[i0 + 1] - adjacency.offsets[i0];
 
         for (int i = 0; i < count; ++i) {
-            int a = adjacency.next[edgeOffset + i], b = adjacency.previous[edgeOffset + i];
+            int a = adjacency.next[edgeOffset + i];
+            int b = adjacency.previous[edgeOffset + i];
 
-            if (hasTriangleFlip(vertexPositions[a], vertexPositions[b], v0, v1)) return true;
+            if (hasTriangleFlip(vertexPositions[a], vertexPositions[b], v0, v1)) {
+                return true;
+            }
         }
 
         return false;
@@ -1335,22 +1442,23 @@ public final strictfp class Simplification {
         int edgeOffset = adjacency.offsets[i0];
         int count = adjacency.offsets[i0 + 1] - adjacency.offsets[i0];
 
-        float result = 0.f;
+        float result = 0.0f;
 
         for (int i = 0; i < count; ++i) {
-            int a = adjacency.next[edgeOffset + i], b = adjacency.previous[edgeOffset + i];
+            int a = adjacency.next[edgeOffset + i];
+            int b = adjacency.previous[edgeOffset + i];
 
             Vector3 va = vertexPositions[a];
             Vector3 vb = vertexPositions[b];
 
             float da =
-                    (va.x - v0.x) * (va.x - v0.x)
-                            + (va.y - v0.y) * (va.y - v0.y)
-                            + (va.z - v0.z) * (va.z - v0.z);
+                    (va.vx - v0.vx) * (va.vx - v0.vx)
+                            + (va.vy - v0.vy) * (va.vy - v0.vy)
+                            + (va.vz - v0.vz) * (va.vz - v0.vz);
             float db =
-                    (vb.x - v0.x) * (vb.x - v0.x)
-                            + (vb.y - v0.y) * (vb.y - v0.y)
-                            + (vb.z - v0.z) * (vb.z - v0.z);
+                    (vb.vx - v0.vx) * (vb.vx - v0.vx)
+                            + (vb.vy - v0.vy) * (vb.vy - v0.vy)
+                            + (vb.vz - v0.vz) * (vb.vz - v0.vz);
 
             result = result < da ? da : result;
             result = result < db ? db : result;
@@ -1366,9 +1474,13 @@ public final strictfp class Simplification {
         // use loop metadata to guide complex collapses towards the correct wedge
         // this works for edges on attribute discontinuities because loop/loopback track the single
         // half-edge without a pair, similar to seams
-        if (loop[v] != -1 && remap[loop[v]] == r) return loop[v];
-        else if (loopback[v] != -1 && remap[loopback[v]] == r) return loopback[v];
-        else return target;
+        if (loop[v] != -1 && remap[loop[v]] == r) {
+            return loop[v];
+        } else if (loopback[v] != -1 && remap[loopback[v]] == r) {
+            return loopback[v];
+        } else {
+            return target;
+        }
     }
 
     private static int boundEdgeCollapses(
@@ -1404,7 +1516,9 @@ public final strictfp class Simplification {
 
             // this should never happen as boundEdgeCollapses should give an upper bound for the
             // collapse count, but in an unlikely event it does we can just drop extra collapses
-            if (collapseCount + 3 > collapseCapacity) break;
+            if (collapseCount + 3 > collapseCapacity) {
+                break;
+            }
 
             for (int e = 0; e < 3; ++e) {
                 int i0 = indices[i + e];
@@ -1416,24 +1530,34 @@ public final strictfp class Simplification {
                 // one of them
                 // we leave edges like this alone since they may be important for preserving mesh
                 // integrity
-                if (remap[i0] == remap[i1]) continue;
+                if (remap[i0] == remap[i1]) {
+                    continue;
+                }
 
                 int k0 = vertexKind[i0];
                 int k1 = vertexKind[i1];
 
                 // the edge has to be collapsible in at least one direction
-                if (!(CAN_COLLAPSE[k0][k1] | CAN_COLLAPSE[k1][k0])) continue;
+                if (!(CAN_COLLAPSE[k0][k1] | CAN_COLLAPSE[k1][k0])) {
+                    continue;
+                }
 
                 // manifold and seam edges should occur twice (i0->i1 and i1->i0) - skip redundant
                 // edges
-                if (HAS_OPPOSITE[k0][k1] && remap[i1] > remap[i0]) continue;
+                if (HAS_OPPOSITE[k0][k1] && remap[i1] > remap[i0]) {
+                    continue;
+                }
 
                 // two vertices are on a border or a seam, but there's no direct edge between them
                 // this indicates that they belong to two different edge loops and we should not
                 // collapse this edge
                 // loop[] and loopback[] track half edges so we only need to check one of them
-                if ((k0 == BORDER || k0 == SEAM) && k1 != MANIFOLD && loop[i0] != i1) continue;
-                if ((k1 == BORDER || k1 == SEAM) && k0 != MANIFOLD && loopback[i1] != i0) continue;
+                if ((k0 == BORDER || k0 == SEAM) && k1 != MANIFOLD && loop[i0] != i1) {
+                    continue;
+                }
+                if ((k1 == BORDER || k1 == SEAM) && k0 != MANIFOLD && loopback[i1] != i0) {
+                    continue;
+                }
 
                 // edge can be collapsed in either direction - we will pick the one with minimum
                 // error
@@ -1548,7 +1672,7 @@ public final strictfp class Simplification {
                 } else {
                     // complex edges can have multiple wedges, so we need to aggregate errors for
                     // all wedges based on the selected target
-                    if (vertexKind[i0] == COMPLEX || vertexKind[i0] == FRINGE)
+                    if (vertexKind[i0] == COMPLEX || vertexKind[i0] == FRINGE) {
                         for (int v = wedge[i0]; v != i0; v = wedge[v]) {
                             int t = getComplexTarget(v, i1, remap, loop, loopback);
 
@@ -1563,8 +1687,9 @@ public final strictfp class Simplification {
                                             t * attributeCount,
                                             clamped);
                         }
+                    }
 
-                    if ((vertexKind[i1] == COMPLEX || vertexKind[i1] == FRINGE) && bidi)
+                    if ((vertexKind[i1] == COMPLEX || vertexKind[i1] == FRINGE) && bidi) {
                         for (int v = wedge[i1]; v != i1; v = wedge[v]) {
                             int t = getComplexTarget(v, i0, remap, loop, loopback);
 
@@ -1579,6 +1704,7 @@ public final strictfp class Simplification {
                                             t * attributeCount,
                                             clamped);
                         }
+                    }
                 }
             }
 
@@ -1619,7 +1745,7 @@ public final strictfp class Simplification {
 
         for (int i = 0; i < sortBins; ++i) {
             int count = histogram[i];
-            histogram[i] = (histogramSum);
+            histogram[i] = histogramSum;
             histogramSum += count;
         }
 
@@ -1632,7 +1758,7 @@ public final strictfp class Simplification {
             int key = (error << 1) >>> (32 - sortBits);
             key = key < sortBins ? key : sortBins - 1;
 
-            sortOrder[histogram[key]++] = (i);
+            sortOrder[histogram[key]++] = i;
         }
     }
 
@@ -1665,12 +1791,10 @@ public final strictfp class Simplification {
             Collapse c = collapses[collapseOrder[i]];
 
             if (c.error > errorLimit) {
-
                 break;
             }
 
             if (triangleCollapses >= triangleCollapseGoal) {
-
                 break;
             }
 
@@ -1689,7 +1813,6 @@ public final strictfp class Simplification {
             if (c.error > errorGoal
                     && c.error > state.result
                     && triangleCollapses > triangleCollapseGoal / 6) {
-
                 break;
             }
 
@@ -1699,7 +1822,7 @@ public final strictfp class Simplification {
             int r0 = remap[i0];
             int r1 = remap[i1];
 
-            int kind = vertexKind[i0];
+            final int kind = vertexKind[i0];
 
             // we don't collapse vertices that had source or target vertex involved in a collapse
             // it's important to not move the vertices twice since it complicates the
@@ -1707,7 +1830,6 @@ public final strictfp class Simplification {
             // it's important to not move other vertices towards a moved vertex to preserve error
             // since we don't re-rank collapses mid-pass
             if ((collapseLocked[r0] | collapseLocked[r1]) != 0) {
-
                 continue;
             }
 
@@ -1727,8 +1849,9 @@ public final strictfp class Simplification {
 
                 // remap all vertices in the complex to the target vertex, using the same ranking
                 // that we used to evaluate the collapses
-                for (int v = wedge[i0]; v != i0; v = wedge[v])
+                for (int v = wedge[i0]; v != i0; v = wedge[v]) {
                     collapseRemap[v] = getComplexTarget(v, i1, remap, loop, loopback);
+                }
             } else if (kind == SEAM) {
                 // for seam collapses we need to move the seam pair together; this is a bit tricky
                 // since we need to rely on edge loops as target vertex may be locked (and thus have
@@ -1786,9 +1909,11 @@ public final strictfp class Simplification {
             int[] remap,
             ErrorState state) {
         for (int i = 0; i < vertexCount; ++i) {
-            if (collapseRemap[i] == i) continue;
+            if (collapseRemap[i] == i) {
+                continue;
+            }
 
-            int i0 = (i);
+            int i0 = i;
             int i1 = collapseRemap[i];
 
             int r0 = remap[i0];
@@ -1799,7 +1924,9 @@ public final strictfp class Simplification {
             if (i0 == r0) {
                 quadricAdd(vertexQuadrics[r1], vertexQuadrics[r0]);
 
-                if (volumeGradients != null) quadricAdd(volumeGradients[r1], volumeGradients[r0]);
+                if (volumeGradients != null) {
+                    quadricAdd(volumeGradients[r1], volumeGradients[r0]);
+                }
             }
 
             if (attributeCount != 0) {
@@ -1834,15 +1961,18 @@ public final strictfp class Simplification {
             EdgeAdjacency adjacency,
             int[] vertexKind,
             int[] vertexUpdate) {
-
         for (int i = 0; i < vertexCount; ++i) {
-            if (vertexUpdate[i] == 0) continue;
+            if (vertexUpdate[i] == 0) {
+                continue;
+            }
 
             // moving vertices on an attribute discontinuity may result in extrapolating UV outside
             // of the chart bounds
             // moving vertices on a border requires a stronger edge quadric to preserve the border
             // geometry
-            if (vertexKind[i] != MANIFOLD && vertexKind[i] != COMPLEX) continue;
+            if (vertexKind[i] != MANIFOLD && vertexKind[i] != COMPLEX) {
+                continue;
+            }
 
             if (remap[i] != i) {
                 vertexPositions[i] = vertexPositions[remap[i]];
@@ -1851,20 +1981,20 @@ public final strictfp class Simplification {
 
             Vector3 vp = vertexPositions[i];
 
-            Quadric Q = new Quadric(vertexQuadrics[i]);
-            QuadricGrad GV = new QuadricGrad();
+            Quadric quadric = new Quadric(vertexQuadrics[i]);
+            QuadricGrad volumeGradient = new QuadricGrad();
 
             // add a point quadric for regularization to stabilize the solution
-            Quadric R = new Quadric();
-            quadricFromPoint(R, vp.x, vp.y, vp.z, Q.w * 1e-4f);
-            quadricAdd(Q, R);
+            Quadric regularizer = new Quadric();
+            quadricFromPoint(regularizer, vp.vx, vp.vy, vp.vz, quadric.weight * 1e-4f);
+            quadricAdd(quadric, regularizer);
 
             if (attributeCount != 0) {
                 // optimal point simultaneously minimizes attribute quadrics for all wedges
-                int v = (i);
+                int v = i;
                 do {
                     quadricReduceAttributes(
-                            Q,
+                            quadric,
                             attributeQuadrics[v],
                             attributeGradients,
                             v * attributeCount,
@@ -1874,31 +2004,30 @@ public final strictfp class Simplification {
 
                 // minimizing attribute quadrics results in volume loss so we incorporate volume
                 // gradient as a constraint
-                if (volumeGradients != null) GV = volumeGradients[i];
+                if (volumeGradients != null) {
+                    volumeGradient = volumeGradients[i];
+                }
             }
 
             Vector3 p = new Vector3(0, 0, 0);
-            if (!quadricSolve(p, Q, GV)) {
-
+            if (!quadricSolve(p, quadric, volumeGradient)) {
                 continue;
             }
 
             // reject updates that move the vertex too far from its neighborhood
             // this detects and fixes most cases when the quadric is not well-defined
-            float nr = getNeighborhoodRadius(adjacency, vertexPositions, (i));
+            float nr = getNeighborhoodRadius(adjacency, vertexPositions, i);
             float dp =
-                    (p.x - vp.x) * (p.x - vp.x)
-                            + (p.y - vp.y) * (p.y - vp.y)
-                            + (p.z - vp.z) * (p.z - vp.z);
+                    (p.vx - vp.vx) * (p.vx - vp.vx)
+                            + (p.vy - vp.vy) * (p.vy - vp.vy)
+                            + (p.vz - vp.vz) * (p.vz - vp.vz);
 
             if (dp > nr * nr) {
-
                 continue;
             }
 
             // reject updates that would flip a neighboring triangle, as we do for edge collapse
-            if (hasTriangleFlips(adjacency, vertexPositions, (i), p)) {
-
+            if (hasTriangleFlips(adjacency, vertexPositions, i, p)) {
                 continue;
             }
 
@@ -1906,7 +2035,6 @@ public final strictfp class Simplification {
             // improve attribute quality
             if (quadricError(vertexQuadrics[i], p)
                     > quadricError(vertexQuadrics[i], vp) * 1.5f + 1e-6f) {
-
                 continue;
             }
 
@@ -1926,9 +2054,13 @@ public final strictfp class Simplification {
             int[] vertexKind,
             int[] vertexUpdate) {
         for (int i = 0; i < vertexCount; ++i) {
-            if (vertexUpdate[i] == 0) continue;
+            if (vertexUpdate[i] == 0) {
+                continue;
+            }
 
-            if (remap[i] != i) continue;
+            if (remap[i] != i) {
+                continue;
+            }
 
             for (int k = 0; k < attributeCount; ++k) {
                 int shared = -1;
@@ -1936,26 +2068,31 @@ public final strictfp class Simplification {
                 // for complex vertices, preserve attribute continuity and use highest weight wedge
                 // if values were shared
                 if (vertexKind[i] == COMPLEX || vertexKind[i] == FRINGE) {
-                    shared = (i);
+                    shared = i;
 
-                    for (int v = wedge[i]; v != i; v = wedge[v])
+                    for (int v = wedge[i]; v != i; v = wedge[v]) {
                         if (vertexAttributes[v * attributeCount + k]
-                                != vertexAttributes[i * attributeCount + k]) shared = -1;
-                        else if (shared != -1
-                                && attributeQuadrics[v].w > attributeQuadrics[shared].w) shared = v;
+                                != vertexAttributes[i * attributeCount + k]) {
+                            shared = -1;
+                        } else if (shared != -1
+                                && attributeQuadrics[v].weight > attributeQuadrics[shared].weight) {
+                            shared = v;
+                        }
+                    }
                 }
 
                 // update attributes for all wedges
-                int v = (i);
+                int v = i;
                 do {
                     int r = (shared == -1) ? v : shared;
 
                     Vector3 p = vertexPositions[i]; // same for all wedges
-                    Quadric A = attributeQuadrics[r];
-                    QuadricGrad G = attributeGradients[r * attributeCount + k];
+                    Quadric attributeQuadric = attributeQuadrics[r];
+                    QuadricGrad gradient = attributeGradients[r * attributeCount + k];
 
-                    float iw = A.w == 0 ? 0.f : 1.f / A.w;
-                    float av = (G.gx * p.x + G.gy * p.y + G.gz * p.z + G.gw) * iw;
+                    float iw = attributeQuadric.weight == 0 ? 0.0f : 1.0f / attributeQuadric.weight;
+                    float av = (gradient.gx * p.vx + gradient.gy * p.vy
+                            + gradient.gz * p.vz + gradient.gw) * iw;
 
                     vertexAttributes[v * attributeCount + k] = av;
                     v = wedge[v];
@@ -2011,8 +2148,11 @@ public final strictfp class Simplification {
 
                 // i == r is a special case when the seam edge is collapsed in a direction opposite
                 // to where loop goes
-                if (i == r) loop[i] = (loop[l] != -1) ? collapseRemap[loop[l]] : -1;
-                else loop[i] = r;
+                if (i == r) {
+                    loop[i] = (loop[l] != -1) ? collapseRemap[loop[l]] : -1;
+                } else {
+                    loop[i] = r;
+                }
             }
         }
     }
@@ -2029,7 +2169,9 @@ public final strictfp class Simplification {
 
     private static int buildComponents(
             int[] components, int vertexCount, int[] indices, int indexCount, int[] remap) {
-        for (int i = 0; i < vertexCount; ++i) components[i] = (i);
+        for (int i = 0; i < vertexCount; ++i) {
+            components[i] = i;
+        }
 
         // compute a unique (but not sequential!) index for each component via union-find
         for (int i = 0; i < indexCount; i += 3) {
@@ -2047,13 +2189,18 @@ public final strictfp class Simplification {
                 // merge components with larger indices into components with smaller indices
                 // this guarantees that the root of the component is always the one with the
                 // smallest index
-                if (r0 != r1) components[r0 < r1 ? r1 : r0] = r0 < r1 ? r0 : r1;
+                if (r0 != r1) {
+                    components[r0 < r1 ? r1 : r0] = r0 < r1 ? r0 : r1;
+                }
             }
         }
 
         // make sure each element points to the component root *before* we renumber the components
-        for (int i = 0; i < vertexCount; ++i)
-            if (remap[i] == i) components[i] = follow(components, (i));
+        for (int i = 0; i < vertexCount; ++i) {
+            if (remap[i] == i) {
+                components[i] = follow(components, i);
+            }
+        }
 
         int nextComponent = 0;
 
@@ -2081,7 +2228,6 @@ public final strictfp class Simplification {
             int[] components,
             Vector3[] vertexPositions,
             int vertexCount) {
-
         // compute approximate sphere center for each component as an average
         for (int i = 0; i < vertexCount; ++i) {
             int c = components[i];
@@ -2089,16 +2235,16 @@ public final strictfp class Simplification {
 
             Vector3 v = vertexPositions[i]; // copy avoids aliasing issues
 
-            componentErrors[c * 4 + 0] += v.x;
-            componentErrors[c * 4 + 1] += v.y;
-            componentErrors[c * 4 + 2] += v.z;
+            componentErrors[c * 4 + 0] += v.vx;
+            componentErrors[c * 4 + 1] += v.vy;
+            componentErrors[c * 4 + 2] += v.vz;
             componentErrors[c * 4 + 3] += 1; // weight
         }
 
         // complete the center computation, and reinitialize [3] as a radius
         for (int i = 0; i < componentCount; ++i) {
             float w = componentErrors[i * 4 + 3];
-            float iw = w == 0.f ? 0.f : 1.f / w;
+            float iw = w == 0.0f ? 0.0f : 1.0f / w;
 
             componentErrors[i * 4 + 0] *= iw;
             componentErrors[i * 4 + 1] *= iw;
@@ -2110,9 +2256,9 @@ public final strictfp class Simplification {
         for (int i = 0; i < vertexCount; ++i) {
             int c = components[i];
 
-            float dx = vertexPositions[i].x - componentErrors[c * 4 + 0];
-            float dy = vertexPositions[i].y - componentErrors[c * 4 + 1];
-            float dz = vertexPositions[i].z - componentErrors[c * 4 + 2];
+            float dx = vertexPositions[i].vx - componentErrors[c * 4 + 0];
+            float dy = vertexPositions[i].vy - componentErrors[c * 4 + 1];
+            float dz = vertexPositions[i].vz - componentErrors[c * 4 + 2];
             float r = dx * dx + dy * dy + dz * dz;
 
             componentErrors[c * 4 + 3] =
@@ -2122,7 +2268,9 @@ public final strictfp class Simplification {
         // we've used the output buffer as scratch space, so we need to move the results to proper
         // indices
         // note: we keep the squared error to make it match quadric error metric
-        for (int i = 0; i < componentCount; ++i) componentErrors[i] = componentErrors[i * 4 + 3];
+        for (int i = 0; i < componentCount; ++i) {
+            componentErrors[i] = componentErrors[i * 4 + 3];
+        }
     }
 
     private static int pruneComponents(
@@ -2133,12 +2281,13 @@ public final strictfp class Simplification {
             int componentCount,
             float errorCutoff,
             ErrorState state) {
-
         int write = 0;
         float minError = Float.MAX_VALUE;
 
         for (int i = 0; i < indexCount; i += 3) {
-            int v0 = indices[i + 0], v1 = indices[i + 1], v2 = indices[i + 2];
+            int v0 = indices[i + 0];
+            int v1 = indices[i + 1];
+            int v2 = indices[i + 2];
             int c = components[v0];
             assert c == components[v1] && c == components[v2];
 
@@ -2173,7 +2322,6 @@ public final strictfp class Simplification {
             float targetError,
             int options,
             float[] outResultError) {
-
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
         Checks.positions(vertexPositionsData, vertexCount, vertexPositionsStride);
@@ -2212,13 +2360,19 @@ public final strictfp class Simplification {
         }
 
         int[] result = destination;
-        if (result != indices) System.arraycopy(indices, 0, result, 0, indexCount);
+        if (result != indices) {
+            System.arraycopy(indices, 0, result, 0, indexCount);
+        }
 
         // build an index remap and update indices/vertexCount to minimize the subsequent work
         // note: as a consequence, errors will be computed relative to the subset extent
         int[] sparseRemap = null;
-        if ((options & SPARSE) != 0) sparseRemap = buildSparseRemap(result, indexCount);
-        if (sparseRemap != null) vertexCount = sparseRemap.length;
+        if ((options & SPARSE) != 0) {
+            sparseRemap = buildSparseRemap(result, indexCount);
+        }
+        if (sparseRemap != null) {
+            vertexCount = sparseRemap.length;
+        }
 
         // build adjacency information
         EdgeAdjacency adjacency = new EdgeAdjacency(indexCount, vertexCount);
@@ -2249,7 +2403,7 @@ public final strictfp class Simplification {
 
         Vector3[] vertexPositions = new Vector3[vertexCount];
         float[] vertexOffset = new float[3];
-        float vertexScale =
+        final float vertexScale =
                 rescalePositions(
                         vertexPositions,
                         vertexPositionsData,
@@ -2265,8 +2419,11 @@ public final strictfp class Simplification {
             // remap attributes to only include ones with weight > 0 to minimize memory/compute
             // overhead for quadrics
             int attributesUsed = 0;
-            for (int i = 0; i < attributeCount; ++i)
-                if (attributeWeights[i] > 0) attributeRemap[attributesUsed++] = (i);
+            for (int i = 0; i < attributeCount; ++i) {
+                if (attributeWeights[i] > 0) {
+                    attributeRemap[attributesUsed++] = i;
+                }
+            }
 
             attributeCount = attributesUsed;
             vertexAttributes = new float[Math.multiplyExact(vertexCount, attributeCount)];
@@ -2317,10 +2474,11 @@ public final strictfp class Simplification {
                 loop,
                 loopback);
 
-        if ((options & PRESERVE_FOLDS) != 0)
+        if ((options & PRESERVE_FOLDS) != 0) {
             fillFoldQuadrics(vertexQuadrics, adjacency, vertexPositions, vertexCount, remap, wedge);
+        }
 
-        if (attributeCount != 0)
+        if (attributeCount != 0) {
             fillAttributeQuadrics(
                     attributeQuadrics,
                     attributeGradients,
@@ -2329,6 +2487,7 @@ public final strictfp class Simplification {
                     vertexPositions,
                     vertexAttributes,
                     attributeCount);
+        }
 
         int[] components = null;
         float[] componentErrors = null;
@@ -2339,19 +2498,18 @@ public final strictfp class Simplification {
             components = new int[vertexCount];
             componentCount = buildComponents(components, vertexCount, result, indexCount, remap);
 
-            componentErrors =
-                    new float
-                            [componentCount
-                                    * 4]; // overallocate for temporary use inside measureComponents
+            // measureComponents uses four floats per component as temporary storage.
+            componentErrors = new float[componentCount * 4];
             measureComponents(
                     componentErrors, componentCount, components, vertexPositions, vertexCount);
 
             state.nextComponent = Float.MAX_VALUE;
-            for (int i = 0; i < componentCount; ++i)
+            for (int i = 0; i < componentCount; ++i) {
                 state.nextComponent =
                         state.nextComponent > componentErrors[i]
                                 ? componentErrors[i]
                                 : state.nextComponent;
+            }
         }
 
         int collapseCapacity = boundEdgeCollapses(adjacency, vertexCount, indexCount, vertexKind);
@@ -2364,7 +2522,7 @@ public final strictfp class Simplification {
         int resultCount = indexCount;
 
         // targetError input is linear; we need to adjust it to match quadricError units
-        float errorScale = ((options & ERROR_ABSOLUTE) != 0) ? vertexScale : 1.f;
+        float errorScale = ((options & ERROR_ABSOLUTE) != 0) ? vertexScale : 1.0f;
         float errorLimit = (targetError * targetError) / (errorScale * errorScale);
 
         while (resultCount > targetIndexCount) {
@@ -2385,7 +2543,9 @@ public final strictfp class Simplification {
             assert edgeCollapseCount <= collapseCapacity;
 
             // no edges can be collapsed any more due to topology restrictions
-            if (edgeCollapseCount == 0) break;
+            if (edgeCollapseCount == 0) {
+                break;
+            }
 
             rankEdgeCollapses(
                     edgeCollapses,
@@ -2407,7 +2567,9 @@ public final strictfp class Simplification {
 
             int triangleCollapseGoal = (resultCount - targetIndexCount) / 3;
 
-            for (int i = 0; i < vertexCount; ++i) collapseRemap[i] = (i);
+            for (int i = 0; i < vertexCount; ++i) {
+                collapseRemap[i] = i;
+            }
 
             Arrays.fill(collapseLocked, 0);
 
@@ -2431,7 +2593,9 @@ public final strictfp class Simplification {
 
             // no edges can be collapsed any more due to hitting the error limit or triangle
             // collapse limit
-            if (collapses == 0) break;
+            if (collapses == 0) {
+                break;
+            }
 
             updateQuadrics(
                     collapseRemap,
@@ -2461,7 +2625,7 @@ public final strictfp class Simplification {
 
             if (((options & PRUNE) != 0)
                     && resultCount > targetIndexCount
-                    && state.nextComponent <= state.vertex)
+                    && state.nextComponent <= state.vertex) {
                 resultCount =
                         pruneComponents(
                                 result,
@@ -2471,28 +2635,30 @@ public final strictfp class Simplification {
                                 componentCount,
                                 state.vertex,
                                 state);
+            }
         }
 
         // at this point, state.nextComponent might be stale: component it references may have been
         // removed through a series of edge collapses
-        boolean componentNextstale = true;
+        boolean componentNextStale = true;
 
         // we're done with the regular simplification but we're still short of the target; try
         // pruning more aggressively towards errorLimit
         while (((options & PRUNE) != 0)
                 && resultCount > targetIndexCount
                 && state.nextComponent <= errorLimit) {
-
             float componentCutoff =
                     state.nextComponent * 1.5f < errorLimit
                             ? state.nextComponent * 1.5f
                             : errorLimit;
 
             // track maximum error in eligible components as we are increasing resulting error
-            float componentMaxerror = 0;
-            for (int i = 0; i < componentCount; ++i)
-                if (componentErrors[i] > componentMaxerror && componentErrors[i] <= componentCutoff)
-                    componentMaxerror = componentErrors[i];
+            float componentMaxError = 0;
+            for (int i = 0; i < componentCount; ++i) {
+                if (componentErrors[i] > componentMaxError && componentErrors[i] <= componentCutoff) {
+                    componentMaxError = componentErrors[i];
+                }
+            }
 
             int newCount =
                     pruneComponents(
@@ -2503,12 +2669,14 @@ public final strictfp class Simplification {
                             componentCount,
                             componentCutoff,
                             state);
-            if (newCount == resultCount && !componentNextstale) break;
+            if (newCount == resultCount && !componentNextStale) {
+                break;
+            }
 
-            componentNextstale = false; // pruneComponents guarantees next error is up to date
+            componentNextStale = false; // pruneComponents guarantees next error is up to date
             resultCount = newCount;
-            state.result = state.result < componentMaxerror ? componentMaxerror : state.result;
-            state.vertex = state.vertex < componentMaxerror ? componentMaxerror : state.vertex;
+            state.result = state.result < componentMaxError ? componentMaxError : state.result;
+            state.vertex = state.vertex < componentMaxError ? componentMaxError : state.vertex;
         }
 
         // if solve is requested, update input buffers destructively from internal data
@@ -2521,7 +2689,8 @@ public final strictfp class Simplification {
                 int v = result[i];
 
                 // mark the vertex for finalizeVertices and root vertex for solve*
-                vertexUpdate[remap[v]] = vertexUpdate[v] = 1;
+                vertexUpdate[v] = 1;
+                vertexUpdate[remap[v]] = 1;
             }
 
             // edge adjacency may be stale as we haven't updated it after last series of edge
@@ -2542,7 +2711,7 @@ public final strictfp class Simplification {
                     vertexKind,
                     vertexUpdate);
 
-            if (attributeCount != 0)
+            if (attributeCount != 0) {
                 solveAttributes(
                         vertexPositions,
                         vertexAttributes,
@@ -2554,6 +2723,7 @@ public final strictfp class Simplification {
                         wedge,
                         vertexKind,
                         vertexUpdate);
+            }
 
             finalizeVertices(
                     vertexPositionsData,
@@ -2575,17 +2745,27 @@ public final strictfp class Simplification {
         }
 
         // convert resulting indices back into the dense space of the larger mesh
-        if (sparseRemap != null)
-            for (int i = 0; i < resultCount; ++i) result[i] = sparseRemap[result[i]];
+        if (sparseRemap != null) {
+            for (int i = 0; i < resultCount; ++i) {
+                result[i] = sparseRemap[result[i]];
+            }
+        }
 
         // state.result is quadratic; we need to remap it back to linear
-        if (outResultError != null) outResultError[0] = sqrt(state.result) * errorScale;
+        if (outResultError != null) {
+            outResultError[0] = sqrt(state.result) * errorScale;
+        }
 
         return resultCount;
     }
 
     /**
-     * Simplifies the triangle list using positional quadrics. The error destination is optional.
+     * Simplifies a triangle list using positional quadrics. The destination must hold the original
+     * index count because the error limit or mesh topology may prevent reaching the target.
+     * Errors are relative to the mesh scale unless {@link #ERROR_ABSOLUTE} is set.
+     *
+     * @param outResultError optional array receiving the achieved error at element zero
+     * @return the number of indices written to the destination
      */
     public static int simplify(
             int[] destination,
@@ -2620,6 +2800,9 @@ public final strictfp class Simplification {
 
     /**
      * Simplifies the triangle list using positions, weighted attributes and optional vertex flags.
+     * Both strides are in bytes. An attribute with a zero weight does not contribute to the error.
+     *
+     * @return the number of indices written to the destination
      */
     public static int simplifyWithAttributes(
             int[] destination,
@@ -2657,7 +2840,12 @@ public final strictfp class Simplification {
                 outResultError);
     }
 
-    /** Simplifies in place and updates positions and attributes of surviving vertices. */
+    /**
+     * Simplifies in place and updates positions and attributes of surviving vertices.
+     * The surviving indices stay in the original vertex numbering.
+     *
+     * @return the number of valid entries at the start of the index array
+     */
     public static int simplifyWithUpdate(
             int[] indices,
             int indexCount,
@@ -2692,9 +2880,13 @@ public final strictfp class Simplification {
     }
 
     private static final class Reservoir {
-        float x, y, z;
-        float r, g, b;
-        float w;
+        private float posX;
+        private float posY;
+        private float posZ;
+        private float red;
+        private float green;
+        private float blue;
+        private float weight;
     }
 
     private static Reservoir[] createReservoirs(int size) {
@@ -2810,13 +3002,15 @@ public final strictfp class Simplification {
         for (int i = 0; i < vertexCount; ++i) {
             Vector3 v = vertexPositions[i];
 
-            int xi = (int) (v.x * cellScale + 0.5f);
-            int yi = (int) (v.y * cellScale + 0.5f);
-            int zi = (int) (v.z * cellScale + 0.5f);
+            int xi = (int) (v.vx * cellScale + 0.5f);
+            int yi = (int) (v.vy * cellScale + 0.5f);
+            int zi = (int) (v.vz * cellScale + 0.5f);
 
-            if (vertexLock != null && (vertexLock[i] & VERTEX_LOCK) != 0)
+            if (vertexLock != null && (vertexLock[i] & VERTEX_LOCK) != 0) {
                 vertexIds[i] = (1 << 30) | i;
-            else vertexIds[i] = (xi << 20) | (yi << 10) | zi;
+            } else {
+                vertexIds[i] = (xi << 20) | (yi << 10) | zi;
+            }
         }
     }
 
@@ -2840,7 +3034,7 @@ public final strictfp class Simplification {
             int indexCount,
             Vector3[] vertexPositions,
             int[] vertexCells) {
-        Quadric Q = new Quadric();
+        Quadric quadric = new Quadric();
         for (int i = 0; i < indexCount; i += 3) {
             int i0 = indices[i + 0];
             int i1 = indices[i + 1];
@@ -2853,18 +3047,18 @@ public final strictfp class Simplification {
             boolean singleCell = (c0 == c1) & (c0 == c2);
 
             quadricFromTriangle(
-                    Q,
+                    quadric,
                     vertexPositions[i0],
                     vertexPositions[i1],
                     vertexPositions[i2],
-                    singleCell ? 3.f : 1.f);
+                    singleCell ? 3.0f : 1.0f);
 
             if (singleCell) {
-                quadricAdd(cellQuadrics[c0], Q);
+                quadricAdd(cellQuadrics[c0], quadric);
             } else {
-                quadricAdd(cellQuadrics[c0], Q);
-                quadricAdd(cellQuadrics[c1], Q);
-                quadricAdd(cellQuadrics[c2], Q);
+                quadricAdd(cellQuadrics[c0], quadric);
+                quadricAdd(cellQuadrics[c1], quadric);
+                quadricAdd(cellQuadrics[c2], quadric);
             }
         }
     }
@@ -2877,39 +3071,38 @@ public final strictfp class Simplification {
             int vertexColorsStride,
             int vertexCount,
             int[] vertexCells) {
-
         int vertexColorsStrideFloat = vertexColorsStride / Float.BYTES;
 
         for (int i = 0; i < vertexCount; ++i) {
             int cell = vertexCells[i];
             Vector3 v = vertexPositions[i];
-            Reservoir r = cellReservoirs[cell];
+            Reservoir cellData = cellReservoirs[cell];
 
             int colorOffset = i * vertexColorsStrideFloat;
-            float red = vertexColors == null ? 0f : vertexColors[colorOffset];
-            float green = vertexColors == null ? 0f : vertexColors[colorOffset + 1];
-            float blue = vertexColors == null ? 0f : vertexColors[colorOffset + 2];
+            final float red = vertexColors == null ? 0f : vertexColors[colorOffset];
+            final float green = vertexColors == null ? 0f : vertexColors[colorOffset + 1];
+            final float blue = vertexColors == null ? 0f : vertexColors[colorOffset + 2];
 
-            r.x += v.x;
-            r.y += v.y;
-            r.z += v.z;
-            r.r += red;
-            r.g += green;
-            r.b += blue;
-            r.w += 1.f;
+            cellData.posX += v.vx;
+            cellData.posY += v.vy;
+            cellData.posZ += v.vz;
+            cellData.red += red;
+            cellData.green += green;
+            cellData.blue += blue;
+            cellData.weight += 1.0f;
         }
 
         for (int i = 0; i < cellCount; ++i) {
-            Reservoir r = cellReservoirs[i];
+            Reservoir cellData = cellReservoirs[i];
 
-            float iw = r.w == 0.f ? 0.f : 1.f / r.w;
+            float iw = cellData.weight == 0.0f ? 0.0f : 1.0f / cellData.weight;
 
-            r.x *= iw;
-            r.y *= iw;
-            r.z *= iw;
-            r.r *= iw;
-            r.g *= iw;
-            r.b *= iw;
+            cellData.posX *= iw;
+            cellData.posY *= iw;
+            cellData.posZ *= iw;
+            cellData.red *= iw;
+            cellData.green *= iw;
+            cellData.blue *= iw;
         }
     }
 
@@ -2945,7 +3138,6 @@ public final strictfp class Simplification {
             int vertexColorsStride,
             float colorWeight,
             int vertexCount) {
-
         int vertexColorsStrideFloat = vertexColorsStride / Float.BYTES;
 
         Arrays.fill(cellRemap, -1);
@@ -2953,7 +3145,7 @@ public final strictfp class Simplification {
         for (int i = 0; i < vertexCount; ++i) {
             int cell = vertexCells[i];
             Vector3 v = vertexPositions[i];
-            Reservoir r = cellReservoirs[cell];
+            Reservoir cellData = cellReservoirs[cell];
 
             int colorOffset = i * vertexColorsStrideFloat;
             float red = vertexColors == null ? 0f : vertexColors[colorOffset];
@@ -2961,13 +3153,13 @@ public final strictfp class Simplification {
             float blue = vertexColors == null ? 0f : vertexColors[colorOffset + 2];
 
             float posError =
-                    (v.x - r.x) * (v.x - r.x)
-                            + (v.y - r.y) * (v.y - r.y)
-                            + (v.z - r.z) * (v.z - r.z);
+                    (v.vx - cellData.posX) * (v.vx - cellData.posX)
+                            + (v.vy - cellData.posY) * (v.vy - cellData.posY)
+                            + (v.vz - cellData.posZ) * (v.vz - cellData.posZ);
             float colError =
-                    (red - r.r) * (red - r.r)
-                            + (green - r.g) * (green - r.g)
-                            + (blue - r.b) * (blue - r.b);
+                    (red - cellData.red) * (red - cellData.red)
+                            + (green - cellData.green) * (green - cellData.green)
+                            + (blue - cellData.blue) * (blue - cellData.blue);
             float error = posError + colorWeight * colError;
 
             if (cellRemap[cell] == -1 || cellErrors[cell] > error) {
@@ -2982,10 +3174,12 @@ public final strictfp class Simplification {
         // three point interpolation from "revenge of interpolation search" paper
         float num = (y1 - y) * (x1 - x2) * (x1 - x0) * (y2 - y0);
         float den = (y2 - y) * (x1 - x2) * (y0 - y1) + (y0 - y) * (x1 - x0) * (y1 - y2);
-        return x1 + (den == 0.f ? 0.f : num / den);
+        return x1 + (den == 0.0f ? 0.0f : num / den);
     }
 
-    /** Simplifies a triangle list using a spatial grid. Supports optional vertex locks. */
+    /**
+     * Simplifies a triangle list using a spatial grid. Supports optional vertex locks.
+     */
     public static int simplifySloppy(
             int[] destination,
             int[] indices,
@@ -2997,7 +3191,6 @@ public final strictfp class Simplification {
             int targetIndexCount,
             float targetError,
             float[] outResultError) {
-
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
         Checks.positions(vertexPositionsData, vertexCount, vertexPositionsStride);
@@ -3028,8 +3221,6 @@ public final strictfp class Simplification {
 
         int[] vertexIds = new int[vertexCount];
 
-        int kInterpolationPasses = 5;
-
         // invariant: # of triangles in minGrid <= targetCount
         int minGrid =
                 (int) (1f / (targetError < 1e-3f ? 1e-3f : (targetError < 1f ? targetError : 1f)));
@@ -3046,10 +3237,12 @@ public final strictfp class Simplification {
 
         // instead of starting in the middle, let's guess as to what the answer might be! triangle
         // count usually grows as a square of grid size...
-        int nextGridSize = (int) (sqrt(targetCellCount) + .5f);
+        int nextGridSize = (int) (sqrt(targetCellCount) + 0.5f);
 
-        for (int pass = 0; pass < 10 + kInterpolationPasses; ++pass) {
-            if (minTriangles >= targetIndexCount / 3 || maxGrid - minGrid <= 1) break;
+        for (int pass = 0; pass < 10 + INTERPOLATION_PASSES; ++pass) {
+            if (minTriangles >= targetIndexCount / 3 || maxGrid - minGrid <= 1) {
+                break;
+            }
 
             // we clamp the prediction of the grid size to make sure that the search converges
             int gridSize = nextGridSize;
@@ -3064,12 +3257,12 @@ public final strictfp class Simplification {
             float tip =
                     interpolate(
                             (float) (targetIndexCount / 3),
-                            (float) (minGrid),
-                            (float) (minTriangles),
-                            (float) (gridSize),
-                            (float) (triangles),
-                            (float) (maxGrid),
-                            (float) (maxTriangles));
+                            (float) minGrid,
+                            (float) minTriangles,
+                            (float) gridSize,
+                            (float) triangles,
+                            (float) maxGrid,
+                            (float) maxTriangles);
 
             if (triangles <= targetIndexCount / 3) {
                 minGrid = gridSize;
@@ -3083,11 +3276,13 @@ public final strictfp class Simplification {
             // however, interpolation search has a worst case of O(N) so we switch to binary search
             // after a few iterations which converges in O(logN)
             nextGridSize =
-                    (pass < kInterpolationPasses) ? (int) (tip + 0.5f) : (minGrid + maxGrid) / 2;
+                    (pass < INTERPOLATION_PASSES) ? (int) (tip + 0.5f) : (minGrid + maxGrid) / 2;
         }
 
         if (minTriangles == 0) {
-            if (outResultError != null) outResultError[0] = 1.f;
+            if (outResultError != null) {
+                outResultError[0] = 1.0f;
+            }
 
             return 0;
         }
@@ -3121,10 +3316,11 @@ public final strictfp class Simplification {
                 vertexCount);
 
         // compute error
-        float resultError = 0.f;
+        float resultError = 0.0f;
 
-        for (int i = 0; i < cellCount; ++i)
+        for (int i = 0; i < cellCount; ++i) {
             resultError = resultError < cellErrors[i] ? cellErrors[i] : resultError;
+        }
 
         // vertex collapses often result in duplicate triangles; we need a table to filter them out
         int tritableSize = VertexRemap.hashBuckets(minTriangles);
@@ -3142,12 +3338,16 @@ public final strictfp class Simplification {
                         vertexCells,
                         cellRemap);
 
-        if (outResultError != null) outResultError[0] = sqrt(resultError);
+        if (outResultError != null) {
+            outResultError[0] = sqrt(resultError);
+        }
 
         return write;
     }
 
-    /** Removes disconnected components below the given relative error. */
+    /**
+     * Removes disconnected components below the given relative error.
+     */
     public static int simplifyPrune(
             int[] destination,
             int[] indices,
@@ -3156,7 +3356,6 @@ public final strictfp class Simplification {
             int vertexCount,
             int vertexPositionsStride,
             float targetError) {
-
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
         Checks.positions(vertexPositionsData, vertexCount, vertexPositionsStride);
@@ -3165,7 +3364,9 @@ public final strictfp class Simplification {
                 "Invalid simplification target");
 
         int[] result = destination;
-        if (result != indices) System.arraycopy(indices, 0, result, 0, indexCount);
+        if (result != indices) {
+            System.arraycopy(indices, 0, result, 0, indexCount);
+        }
 
         // build position remap that maps each vertex to the one with identical position
         int[] remap = new int[vertexCount];
@@ -3184,10 +3385,8 @@ public final strictfp class Simplification {
         int[] components = new int[vertexCount];
         int componentCount = buildComponents(components, vertexCount, indices, indexCount, remap);
 
-        float[] componentErrors =
-                new float
-                        [componentCount
-                                * 4]; // overallocate for temporary use inside measureComponents
+        // measureComponents uses four floats per component as temporary storage.
+        float[] componentErrors = new float[componentCount * 4];
         measureComponents(
                 componentErrors, componentCount, components, vertexPositions, vertexCount);
 
@@ -3205,7 +3404,9 @@ public final strictfp class Simplification {
         return resultCount;
     }
 
-    /** Reduces a point set to representative indices, optionally considering RGB colors. */
+    /**
+     * Reduces a point set to representative indices, optionally considering RGB colors.
+     */
     public static int simplifyPoints(
             int[] destination,
             float[] vertexPositionsData,
@@ -3215,7 +3416,6 @@ public final strictfp class Simplification {
             int vertexColorsStride,
             float colorWeight,
             int targetVertexCount) {
-
         Checks.positions(vertexPositionsData, vertexCount, vertexPositionsStride);
         if (vertexColors != null) {
             Checks.positions(vertexColors, vertexCount, vertexColorsStride);
@@ -3228,7 +3428,9 @@ public final strictfp class Simplification {
 
         int targetCellCount = targetVertexCount;
 
-        if (targetCellCount == 0) return 0;
+        if (targetCellCount == 0) {
+            return 0;
+        }
 
         Vector3[] vertexPositions = new Vector3[vertexCount];
         rescalePositions(
@@ -3246,8 +3448,6 @@ public final strictfp class Simplification {
         int tableSize = VertexRemap.hashBuckets(vertexCount);
         int[] table = new int[tableSize];
 
-        int kInterpolationPasses = 5;
-
         // invariant: # of vertices in minGrid <= targetCount
         int minGrid = 0;
         int maxGrid = 1025;
@@ -3256,9 +3456,9 @@ public final strictfp class Simplification {
 
         // instead of starting in the middle, let's guess as to what the answer might be! surface
         // point count usually grows as a square of grid size...
-        int nextGridSize = (int) (sqrt(targetCellCount) + .5f);
+        int nextGridSize = (int) (sqrt(targetCellCount) + 0.5f);
 
-        for (int pass = 0; pass < 10 + kInterpolationPasses; ++pass) {
+        for (int pass = 0; pass < 10 + INTERPOLATION_PASSES; ++pass) {
             assert minVertices < targetVertexCount;
             assert maxGrid - minGrid > 1;
 
@@ -3274,13 +3474,13 @@ public final strictfp class Simplification {
 
             float tip =
                     interpolate(
-                            (float) (targetVertexCount),
-                            (float) (minGrid),
-                            (float) (minVertices),
-                            (float) (gridSize),
-                            (float) (vertices),
-                            (float) (maxGrid),
-                            (float) (maxVertices));
+                            (float) targetVertexCount,
+                            (float) minGrid,
+                            (float) minVertices,
+                            (float) gridSize,
+                            (float) vertices,
+                            (float) maxGrid,
+                            (float) maxVertices);
 
             if (vertices <= targetVertexCount) {
                 minGrid = gridSize;
@@ -3290,16 +3490,20 @@ public final strictfp class Simplification {
                 maxVertices = vertices;
             }
 
-            if (vertices == targetVertexCount || maxGrid - minGrid <= 1) break;
+            if (vertices == targetVertexCount || maxGrid - minGrid <= 1) {
+                break;
+            }
 
             // we start by using interpolation search - it usually converges faster
             // however, interpolation search has a worst case of O(N) so we switch to binary search
             // after a few iterations which converges in O(logN)
             nextGridSize =
-                    (pass < kInterpolationPasses) ? (int) (tip + 0.5f) : (minGrid + maxGrid) / 2;
+                    (pass < INTERPOLATION_PASSES) ? (int) (tip + 0.5f) : (minGrid + maxGrid) / 2;
         }
 
-        if (minVertices == 0) return 0;
+        if (minVertices == 0) {
+            return 0;
+        }
 
         // build vertex->cell association by mapping all vertices with the same quantized position
         // to the same cell
@@ -3326,7 +3530,7 @@ public final strictfp class Simplification {
 
         // we scale the color weight to bring it to the same scale as position so that error
         // addition makes sense
-        float colorWeightScaled = colorWeight * (minGrid == 1 ? 1.f : 1.f / (minGrid - 1));
+        float colorWeightScaled = colorWeight * (minGrid == 1 ? 1.0f : 1.0f / (minGrid - 1));
 
         fillCellRemap(
                 cellRemap,
@@ -3347,10 +3551,11 @@ public final strictfp class Simplification {
         return cellCount;
     }
 
-    /** Returns the mesh scale for converting relative simplification errors to absolute errors. */
+    /**
+     * Returns the mesh scale for converting relative simplification errors to absolute errors.
+     */
     public static float simplifyScale(
             float[] vertexPositions, int vertexCount, int vertexPositionsStride) {
-
         int stride = Checks.positions(vertexPositions, vertexCount, vertexPositionsStride);
         return SpatialOrder.computeBounds(
                 vertexPositions, vertexCount, stride, new float[3], new float[3]);

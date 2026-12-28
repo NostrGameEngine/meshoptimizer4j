@@ -1,14 +1,16 @@
 package org.ngengine.meshoptimizer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.util.Arrays;
 import java.util.Random;
+import org.junit.jupiter.api.Test;
 
 final class MeshOptimizerTest {
     @Test
@@ -79,6 +81,33 @@ final class MeshOptimizerTest {
             }
             status = IndexCodec.decodeIndexSequence(indices, indices.length, bytes, bytes.length);
             assertTrue(status <= 0 && status >= -3);
+        }
+    }
+
+    @Test
+    void stripRestartsAfterTheLastConnectedTriangle() {
+        int[] triangles = {0, 1, 2, 2, 1, 3, 4, 5, 6};
+        int[] strip = new int[TriangleStrip.stripifyBound(triangles.length)];
+        int count = TriangleStrip.stripify(strip, triangles, triangles.length, 7, -1);
+
+        assertArrayEquals(new int[] {0, 1, 2, 3, -1, 4, 5, 6}, Arrays.copyOf(strip, count));
+        int[] restored = new int[TriangleStrip.unstripifyBound(count)];
+        int written = TriangleStrip.unstripify(restored, strip, count, -1);
+        assertArrayEquals(triangles, Arrays.copyOf(restored, written));
+    }
+
+    @Test
+    void coincidentCornersUseTheDegenerateTangentEvenWithDistinctUvs() {
+        float[] normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+        float[] uvs = {0, 0, 1, 0, 0, 1};
+        float[] tangents = new float[12];
+
+        for (int corner = 0; corner < 3; corner++) {
+            float[] positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+            System.arraycopy(positions, corner * 3, positions, ((corner + 1) % 3) * 3, 3);
+
+            TangentSpace.generateTangents(tangents, null, 3, positions, 3, 12, normals, 12, uvs, 8, 0);
+            assertArrayEquals(new float[] {1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1}, tangents);
         }
     }
 

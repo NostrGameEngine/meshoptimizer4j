@@ -4,33 +4,35 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Triangle reordering for vertex reuse, based on Forsyth (2006) and Sander et al. (2007). */
+/**
+ * Triangle reordering for vertex reuse, based on Forsyth (2006) and Sander et al. (2007).
+ */
 public final strictfp class VertexCache {
     private static final int CACHE_SIZE = 16;
 
     private static final float[] CACHE = {
-        0f, .779f, .791f, .789f, .981f, .843f, .726f, .847f, .882f, .867f, .799f, .642f, .613f,
-        .600f, .568f, .372f, .234f
+        0f, 0.779f, 0.791f, 0.789f, 0.981f, 0.843f, 0.726f, 0.847f, 0.882f, 0.867f, 0.799f, 0.642f, 0.613f,
+        0.600f, 0.568f, 0.372f, 0.234f
     };
     private static final float[] LIVE = {
-        0f, .995f, .713f, .450f, .404f, .059f, .005f, .147f, .006f
+        0f, 0.995f, 0.713f, 0.450f, 0.404f, 0.059f, 0.005f, 0.147f, 0.006f
     };
     private static final float[] STRIP_CACHE = {
-        0f, 1f, 1f, 1f, .453f, .561f, .490f, .459f, .179f, .526f, 0f, .227f, .184f, .490f, .112f,
-        .050f, .131f
+        0f, 1f, 1f, 1f, 0.453f, 0.561f, 0.490f, 0.459f, 0.179f, 0.526f, 0f, 0.227f, 0.184f, 0.490f, 0.112f,
+        0.050f, 0.131f
     };
     private static final float[] STRIP_LIVE = {
-        0f, .956f, .786f, .577f, .558f, .618f, .549f, .499f, .489f
+        0f, 0.956f, 0.786f, 0.577f, 0.558f, 0.618f, 0.549f, 0.499f, 0.489f
     };
 
     private VertexCache() {}
 
     private static final class TriangleAdjacency {
-        final int[] counts;
-        final int[] offsets;
-        final int[] data;
+        private final int[] counts;
+        private final int[] offsets;
+        private final int[] data;
 
-        TriangleAdjacency(int[] indices, int indexCount, int vertexCount) {
+        private TriangleAdjacency(int[] indices, int indexCount, int vertexCount) {
             counts = new int[vertexCount];
             offsets = new int[vertexCount];
             data = new int[indexCount];
@@ -53,13 +55,17 @@ public final strictfp class VertexCache {
         }
     }
 
-    /** Optimizes a triangle list for a modern GPU vertex cache. Supports in-place use. */
+    /**
+     * Optimizes a triangle list for a modern GPU vertex cache. Supports in-place use.
+     */
     public static void optimizeVertexCache(
             int[] destination, int[] indices, int indexCount, int vertexCount) {
         optimize(destination, indices, indexCount, vertexCount, CACHE, LIVE);
     }
 
-    /** Optimizes a triangle list for compact index encoding. Supports in-place use. */
+    /**
+     * Optimizes a triangle list for compact index encoding. Supports in-place use.
+     */
     public static void optimizeVertexCacheStrip(
             int[] destination, int[] indices, int indexCount, int vertexCount) {
         optimize(destination, indices, indexCount, vertexCount, STRIP_CACHE, STRIP_LIVE);
@@ -187,7 +193,9 @@ public final strictfp class VertexCache {
         assert output == indexCount;
     }
 
-    /** Optimizes a triangle list for a FIFO cache of the specified size. Supports in-place use. */
+    /**
+     * Optimizes a triangle list for a FIFO cache of the specified size. Supports in-place use.
+     */
     public static void optimizeVertexCacheFifo(
             int[] destination, int[] indices, int indexCount, int vertexCount, int cacheSize) {
         Checks.triangles(indexCount);

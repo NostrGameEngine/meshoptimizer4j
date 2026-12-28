@@ -4,13 +4,16 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Local meshlet indexing, meshlet optimization and bounding volumes. */
+/**
+ * Local meshlet indexing, meshlet optimization and bounding volumes.
+ */
 public final strictfp class MeshletUtilities {
     static final int MAX_VERTICES = 256;
     static final int MAX_TRIANGLES = 512;
 
     /**
-     * Bounding sphere and conservative normal cone, including their packed SNORM representation.
+     * Bounding sphere and conservative normal cone. Each result owns its coordinate arrays.
+     * The cone axis and cutoff are also available as signed normalized bytes.
      */
     public static final class Bounds {
         public final float[] center = new float[3];
@@ -66,13 +69,14 @@ public final strictfp class MeshletUtilities {
         float[] tmax = new float[7];
 
         for (int axis = 0; axis < axisCount; ++axis) {
-            pmin[axis] = pmax[axis] = 0;
+            pmin[axis] = 0;
+            pmax[axis] = 0;
             tmin[axis] = Float.MAX_VALUE;
             tmax[axis] = -Float.MAX_VALUE;
         }
 
         for (int i = 0; i < count; ++i) {
-            int v = indices != null ? indices[i] : (i);
+            int v = indices != null ? indices[i] : i;
             int p = v * pointsStrideFloat;
             float r = (radii == null ? 0f : radii[v * radiiStrideFloat]);
 
@@ -80,7 +84,8 @@ public final strictfp class MeshletUtilities {
                 float[] ax = axes[axis];
 
                 float tp = ax[0] * points[p + 0] + ax[1] * points[p + 1] + ax[2] * points[p + 2];
-                float tpmin = tp - r, tpmax = tp + r;
+                float tpmin = tp - r;
+                float tpmax = tp + r;
 
                 pmin[axis] = (tpmin < tmin[axis]) ? v : pmin[axis];
                 pmax[axis] = (tpmax > tmax[axis]) ? v : pmax[axis];
@@ -124,7 +129,7 @@ public final strictfp class MeshletUtilities {
                                         * (points[p2 + 1] - points[p1 + 1])
                                 + (points[p2 + 2] - points[p1 + 2])
                                         * (points[p2 + 2] - points[p1 + 2]));
-        float paxisk = paxisd > 0 ? (paxisd + r2 - r1) / (2 * paxisd) : 0.f;
+        float paxisk = paxisd > 0 ? (paxisd + r2 - r1) / (2 * paxisd) : 0.0f;
 
         float[] center = {
             points[p1 + 0] + (points[p2 + 0] - points[p1 + 0]) * paxisk,
@@ -135,7 +140,7 @@ public final strictfp class MeshletUtilities {
 
         // iteratively adjust the sphere up until all points fit
         for (int i = 0; i < count; ++i) {
-            int v = indices != null ? indices[i] : (i);
+            int v = indices != null ? indices[i] : i;
             int p = v * pointsStrideFloat;
             float r = (radii == null ? 0f : radii[v * radiiStrideFloat]);
 
@@ -146,7 +151,7 @@ public final strictfp class MeshletUtilities {
             float d = sqrt(d2);
 
             if (d + r > radius) {
-                float k = d > 0 ? (d + r - radius) / (2 * d) : 0.f;
+                float k = d > 0 ? (d + r - radius) / (2 * d) : 0.0f;
 
                 center[0] += k * (points[p + 0] - center[0]);
                 center[1] += k * (points[p + 1] - center[1]);
@@ -175,7 +180,9 @@ public final strictfp class MeshletUtilities {
         int triangles = 0;
 
         for (int i = 0; i < indexCount; i += 3) {
-            int a = indices[i + 0], b = indices[i + 1], c = indices[i + 2];
+            int a = indices[i + 0];
+            int b = indices[i + 1];
+            int c = indices[i + 2];
 
             int p0 = vertexStrideFloat * a;
             int p1 = vertexStrideFloat * b;
@@ -199,7 +206,9 @@ public final strictfp class MeshletUtilities {
             float area = sqrt(normalx * normalx + normaly * normaly + normalz * normalz);
 
             // no need to include degenerate triangles - they will be invisible anyway
-            if (area == 0.f) continue;
+            if (area == 0.0f) {
+                continue;
+            }
 
             normalx /= area;
             normaly /= area;
@@ -219,7 +228,9 @@ public final strictfp class MeshletUtilities {
         Bounds bounds = new Bounds();
 
         // degenerate cluster, no valid triangles => trivial reject (cone data is 0)
-        if (triangles == 0) return bounds;
+        if (triangles == 0) {
+            return bounds;
+        }
 
         // compute cluster bounding sphere; we'll use the center to determine normal cone apex as
         // well
@@ -227,7 +238,7 @@ public final strictfp class MeshletUtilities {
         computeBoundingSphere(
                 psphere, vertexPositions, cornerCount, vertexPositionsStride, null, 0, 7, corners);
 
-        float[] center = {psphere[0], psphere[1], psphere[2]};
+        final float[] center = {psphere[0], psphere[1], psphere[2]};
 
         // treating triangle normals as points, find the bounding sphere - the sphere center
         // determines the optimal cone axis
@@ -236,14 +247,14 @@ public final strictfp class MeshletUtilities {
 
         float[] axis = {nsphere[0], nsphere[1], nsphere[2]};
         float axislength = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
-        float invaxislength = axislength == 0.f ? 0.f : 1.f / axislength;
+        float invaxislength = axislength == 0.0f ? 0.0f : 1.0f / axislength;
 
         axis[0] *= invaxislength;
         axis[1] *= invaxislength;
         axis[2] *= invaxislength;
 
         // compute a tight cone around all normals, mindp = cos(angle/2)
-        float mindp = 1.f;
+        float mindp = 1.0f;
 
         for (int i = 0; i < triangles; ++i) {
             float dp =
@@ -290,7 +301,7 @@ public final strictfp class MeshletUtilities {
                             + axis[2] * normals[i * 4 + 2];
 
             // dn should be larger than mindp cutoff above
-            assert dn > 0.f;
+            assert dn > 0.0f;
             float t = dc / dn;
 
             maxt = (t > maxt) ? t : maxt;
@@ -313,33 +324,34 @@ public final strictfp class MeshletUtilities {
         bounds.coneCutoff = sqrt(1 - mindp * mindp);
 
         // quantize axis & cutoff to 8-bit SNORM format
-        bounds.coneAxisS8[0] = (byte) (Quantization.quantizeSnorm(bounds.coneAxis[0], 8));
-        bounds.coneAxisS8[1] = (byte) (Quantization.quantizeSnorm(bounds.coneAxis[1], 8));
-        bounds.coneAxisS8[2] = (byte) (Quantization.quantizeSnorm(bounds.coneAxis[2], 8));
+        bounds.coneAxisS8[0] = (byte) Quantization.quantizeSnorm(bounds.coneAxis[0], 8);
+        bounds.coneAxisS8[1] = (byte) Quantization.quantizeSnorm(bounds.coneAxis[1], 8);
+        bounds.coneAxisS8[2] = (byte) Quantization.quantizeSnorm(bounds.coneAxis[2], 8);
 
         // for the 8-bit test to be conservative, we need to adjust the cutoff by measuring the max.
         // error
-        float coneAxisS8E0 = Math.abs(bounds.coneAxisS8[0] / 127.f - bounds.coneAxis[0]);
-        float coneAxisS8E1 = Math.abs(bounds.coneAxisS8[1] / 127.f - bounds.coneAxis[1]);
-        float coneAxisS8E2 = Math.abs(bounds.coneAxisS8[2] / 127.f - bounds.coneAxis[2]);
+        float coneAxisS8E0 = Math.abs(bounds.coneAxisS8[0] / 127.0f - bounds.coneAxis[0]);
+        float coneAxisS8E1 = Math.abs(bounds.coneAxisS8[1] / 127.0f - bounds.coneAxis[1]);
+        float coneAxisS8E2 = Math.abs(bounds.coneAxisS8[2] / 127.0f - bounds.coneAxis[2]);
 
         // note that we need to round this up instead of rounding to nearest, hence +1
         int coneCutoffS8 =
                 (int) (127 * (bounds.coneCutoff + coneAxisS8E0 + coneAxisS8E1 + coneAxisS8E2) + 1);
 
-        bounds.coneCutoffS8 = (coneCutoffS8 > 127) ? 127 : (byte) (coneCutoffS8);
+        bounds.coneCutoffS8 = (coneCutoffS8 > 127) ? 127 : (byte) coneCutoffS8;
 
         return bounds;
     }
 
-    /** Computes the culling sphere and normal cone of a triangle cluster. */
+    /**
+     * Computes the culling sphere and normal cone of a triangle cluster.
+     */
     public static Bounds computeClusterBounds(
             int[] indices,
             int indexCount,
             float[] vertexPositions,
             int vertexCount,
             int vertexPositionsStride) {
-
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
         Checks.positions(vertexPositions, vertexCount, vertexPositionsStride);
@@ -368,7 +380,9 @@ public final strictfp class MeshletUtilities {
                 indices, indexCount, corners, cornerCount, vertexPositions, vertexPositionsStride);
     }
 
-    /** Computes culling bounds from a meshlet vertex slice and local triangles. */
+    /**
+     * Computes culling bounds from a meshlet vertex slice and local triangles.
+     */
     public static Bounds computeMeshletBounds(
             int[] meshletVertices,
             byte[] meshletTriangles,
@@ -376,7 +390,6 @@ public final strictfp class MeshletUtilities {
             float[] vertexPositions,
             int vertexCount,
             int vertexPositionsStride) {
-
         Checks.positions(vertexPositions, vertexCount, vertexPositionsStride);
         require(
                 triangleCount >= 0
@@ -409,10 +422,11 @@ public final strictfp class MeshletUtilities {
                 vertexPositionsStride);
     }
 
-    /** Computes a sphere enclosing points or spheres when radii are supplied. */
+    /**
+     * Computes a sphere enclosing points or spheres when radii are supplied.
+     */
     public static Bounds computeSphereBounds(
             float[] positions, int count, int positionsStride, float[] radii, int radiiStride) {
-
         Checks.positions(positions, count, positionsStride);
         if (radii != null) {
             require(
@@ -423,7 +437,9 @@ public final strictfp class MeshletUtilities {
 
         Bounds bounds = new Bounds();
 
-        if (count == 0) return bounds;
+        if (count == 0) {
+            return bounds;
+        }
 
         float[] psphere = new float[4];
         computeBoundingSphere(
@@ -437,14 +453,15 @@ public final strictfp class MeshletUtilities {
         return bounds;
     }
 
-    /** Reorders triangles and local vertices using the selected optimization level. */
+    /**
+     * Reorders triangles and local vertices using the selected optimization level.
+     */
     public static void optimizeMeshletLevel(
             int[] meshletVertices,
             int vertexCount,
             byte[] meshletTriangles,
             int triangleCount,
             int level) {
-
         require(
                 triangleCount >= 0
                         && triangleCount <= MAX_TRIANGLES
@@ -456,7 +473,7 @@ public final strictfp class MeshletUtilities {
         require(level >= 0 && level <= 9, "Invalid meshlet optimization level");
 
         byte[] indices = meshletTriangles;
-        int[] vertices = meshletVertices;
+        final int[] vertices = meshletVertices;
 
         // cache tracks vertex timestamps (corresponding to triangle index! all 3 vertices are added
         // at the same time and never removed)
@@ -472,9 +489,9 @@ public final strictfp class MeshletUtilities {
         byte[] valence = new byte[vertexCount];
 
         for (int i = 0; i < triangleCount; ++i) {
-            int a = indices[i * 3 + 0] & 255,
-                    b = indices[i * 3 + 1] & 255,
-                    c = indices[i * 3 + 2] & 255;
+            int a = indices[i * 3 + 0] & 255;
+            int b = indices[i * 3 + 1] & 255;
+            int c = indices[i * 3 + 2] & 255;
             require(
                     a < vertexCount && b < vertexCount && c < vertexCount,
                     "Meshlet local index outside vertex slice");
@@ -490,9 +507,9 @@ public final strictfp class MeshletUtilities {
             int edges = 0;
 
             for (int j = i; j < triangleCount; ++j) {
-                int a = indices[j * 3 + 0] & 255,
-                        b = indices[j * 3 + 1] & 255,
-                        c = indices[j * 3 + 2] & 255;
+                int a = indices[j * 3 + 0] & 255;
+                int b = indices[j * 3 + 1] & 255;
+                int c = indices[j * 3 + 2] & 255;
                 assert a < vertexCount && b < vertexCount && c < vertexCount;
 
                 // compute cache distance using unsigned 8-bit subtraction, so cache timestamp
@@ -517,27 +534,31 @@ public final strictfp class MeshletUtilities {
                     int score = match * 1024 + (1023 - ad - bd - cd);
                     score = score * 256 + (255 - vmin);
 
-                    next = (score > nextScore) ? (int) (j) : next;
+                    next = (score > nextScore) ? j : next;
                     nextScore = (score > nextScore) ? score : nextScore;
 
                     // terminate after finding enough edge matches
-                    if (match >= 2 && ++edges >= level) break;
+                    if (match >= 2 && ++edges >= level) {
+                        break;
+                    }
                 } else {
                     int score = match;
 
-                    next = (score > nextScore) ? (int) (j) : next;
+                    next = (score > nextScore) ? j : next;
                     nextScore = (score > nextScore) ? score : nextScore;
 
                     // settle for a first edge match, which makes the function ~linear in practice
-                    if (match >= 2) break;
+                    if (match >= 2) {
+                        break;
+                    }
                 }
             }
 
             assert next >= 0;
 
-            int a = indices[next * 3 + 0] & 255,
-                    b = indices[next * 3 + 1] & 255,
-                    c = indices[next * 3 + 2] & 255;
+            int a = indices[next * 3 + 0] & 255;
+            int b = indices[next * 3 + 1] & 255;
+            final int c = indices[next * 3 + 2] & 255;
 
             // shift triangles before the next one forward so that we always keep an ordered
             // partition
@@ -566,9 +587,9 @@ public final strictfp class MeshletUtilities {
             Arrays.fill(cache, (byte) 0);
 
             for (int i = 0; i < triangleCount; ++i) {
-                int a = indices[i * 3 + 0] & 255,
-                        b = indices[i * 3 + 1] & 255,
-                        c = indices[i * 3 + 2] & 255;
+                int a = indices[i * 3 + 0] & 255;
+                int b = indices[i * 3 + 1] & 255;
+                int c = indices[i * 3 + 2] & 255;
 
                 // if only the middle vertex has been used, rotate triangle to ensure new vertices
                 // are always sequential
@@ -583,41 +604,43 @@ public final strictfp class MeshletUtilities {
                     // some encodings
                     // if subsequent triangles don't share edges ca or bc, we can rotate the
                     // triangle to fix this
-                    boolean needab = false, needbc = false, needca = false;
+                    boolean needAB = false;
+                    boolean needBC = false;
+                    boolean needCA = false;
 
                     for (int j = i + 1; j < triangleCount && j <= i + cacheCutoff; ++j) {
-                        int oa = indices[j * 3 + 0] & 255,
-                                ob = indices[j * 3 + 1] & 255,
-                                oc = indices[j * 3 + 2] & 255;
+                        int oa = indices[j * 3 + 0] & 255;
+                        int ob = indices[j * 3 + 1] & 255;
+                        int oc = indices[j * 3 + 2] & 255;
 
                         // note: edge comparisons are reversed as reused edges are flipped
-                        needab |=
+                        needAB |=
                                 (oa == b && ob == a)
                                         || (ob == b && oc == a)
                                         || (oc == b && oa == a);
-                        needbc |=
+                        needBC |=
                                 (oa == c && ob == b)
                                         || (ob == c && oc == b)
                                         || (oc == c && oa == b);
-                        needca |=
+                        needCA |=
                                 (oa == a && ob == c)
                                         || (ob == a && oc == c)
                                         || (oc == a && oa == c);
                     }
 
-                    if (needab && !needbc) {
+                    if (needAB && !needBC) {
                         // abc -> bca
                         int t = a;
                         a = b;
                         b = c;
                         c = t;
-                    } else if (needab && !needca) {
+                    } else if (needAB && !needCA) {
                         // abc -> cab
                         int t = c;
                         c = b;
                         b = a;
                         a = t;
-                    } else if (!needab && needbc && !needca) {
+                    } else if (!needAB && needBC && !needCA) {
                         // abc -> cab: put bc at most recent FIFO position
                         int t = c;
                         c = b;
@@ -630,7 +653,9 @@ public final strictfp class MeshletUtilities {
                 indices[i * 3 + 1] = (byte) b;
                 indices[i * 3 + 2] = (byte) c;
 
-                cache[a] = cache[b] = cache[c] = 1;
+                cache[a] = 1;
+                cache[b] = 1;
+                cache[c] = 1;
             }
         }
 
@@ -661,16 +686,19 @@ public final strictfp class MeshletUtilities {
         System.arraycopy(order, 0, vertices, 0, vertexOffset);
     }
 
-    /** Reorders triangles and local vertices using the compatibility optimization level. */
+    /**
+     * Reorders triangles and local vertices using the compatibility optimization level.
+     */
     public static void optimizeMeshlet(
             int[] meshletVertices, byte[] meshletTriangles, int triangleCount, int vertexCount) {
         optimizeMeshletLevel(meshletVertices, vertexCount, meshletTriangles, triangleCount, 0);
     }
 
-    /** Converts a triangle list into local 8-bit indices and returns its vertex count. */
+    /**
+     * Converts a triangle list into local 8-bit indices and returns its vertex count.
+     */
     public static int extractMeshletIndices(
             int[] vertices, byte[] triangles, int[] indices, int indexCount) {
-
         Checks.triangles(indexCount);
         require(
                 indexCount / 3 <= MAX_TRIANGLES
@@ -702,7 +730,7 @@ public final strictfp class MeshletUtilities {
                 require(
                         unique < MAX_VERTICES && unique < vertices.length,
                         "Meshlet vertex capacity exceeded");
-                cache[key] = (short) (unique);
+                cache[key] = (short) unique;
                 triangles[i] = (byte) unique;
                 vertices[unique++] = v;
                 continue;
@@ -710,21 +738,22 @@ public final strictfp class MeshletUtilities {
 
             // slow path: collision with a different vertex, so we need to look through all vertices
             int pos = -1;
-            for (int j = 0; j < unique; ++j)
+            for (int j = 0; j < unique; ++j) {
                 if (vertices[j] == v) {
-                    pos = (int) (j);
+                    pos = j;
                     break;
                 }
+            }
 
             if (pos < 0) {
                 require(
                         unique < MAX_VERTICES && unique < vertices.length,
                         "Meshlet vertex capacity exceeded");
-                pos = (int) (unique);
+                pos = unique;
                 vertices[unique++] = v;
             }
 
-            cache[key] = (short) (pos);
+            cache[key] = (short) pos;
             triangles[i] = (byte) pos;
         }
 

@@ -1,15 +1,14 @@
 package org.ngengine.meshoptimizer;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.jme3.scene.Mesh;
 import com.jme3.scene.VertexBuffer;
 import com.jme3.util.BufferUtils;
-
-import org.junit.jupiter.api.Test;
-
 import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
+import org.junit.jupiter.api.Test;
 
 final class JMonkeyCompatibilityTest {
     @Test
@@ -27,8 +26,8 @@ final class JMonkeyCompatibilityTest {
         FloatBuffer sourcePositions =
                 (FloatBuffer) mesh.getBuffer(VertexBuffer.Type.Position).getData();
         ShortBuffer sourceIndices = (ShortBuffer) mesh.getBuffer(VertexBuffer.Type.Index).getData();
-        int positionBefore = sourcePositions.position();
-        int indexPositionBefore = sourceIndices.position();
+        final int positionBefore = sourcePositions.position();
+        final int indexPositionBefore = sourceIndices.position();
         float[] positions = MeshBuffers.copyPositions(sourcePositions);
         int[] indices = MeshBuffers.copyIndices(sourceIndices);
 

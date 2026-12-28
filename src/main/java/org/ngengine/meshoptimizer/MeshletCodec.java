@@ -4,7 +4,9 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** The meshoptimizer lossless meshlet format. */
+/**
+ * The meshoptimizer lossless meshlet format.
+ */
 public final class MeshletCodec {
     private static final int LIMIT = 256;
     private static final int[] ROTATIONS = {0, 1, 2, 0, 1};
@@ -16,7 +18,9 @@ public final class MeshletCodec {
     }
 
     private static int findEdge(int[] fifo, int offset, int a, int b, int c) {
-        int ab = edge(a, b), bc = edge(b, c), ca = edge(c, a);
+        int ab = edge(a, b);
+        int bc = edge(b, c);
+        int ca = edge(c, a);
         for (int i = 0; i < 6; i++) {
             int value = fifo[(offset - 1 - i) & 7];
             if (value == ab) {
@@ -38,7 +42,9 @@ public final class MeshletCodec {
                 "Meshlet codec supports at most 256 vertices and 256 triangles");
     }
 
-    /** Returns the upstream worst-case encoded size for one meshlet. */
+    /**
+     * Returns the upstream worst-case encoded size for one meshlet.
+     */
     public static int encodeMeshletBound(int maxVertices, int maxTriangles) {
         require(maxVertices >= 0 && maxTriangles >= 0, "Invalid meshlet size");
         long codes = ((long) maxTriangles + 1) / 2;
@@ -46,7 +52,9 @@ public final class MeshletCodec {
         return Math.toIntExact(Math.max(16, codes + controls) + maxTriangles * 3L + controls * 16);
     }
 
-    /** Encodes one meshlet, returning the number of bytes or zero on insufficient capacity. */
+    /**
+     * Encodes one meshlet, returning the number of bytes or zero on insufficient capacity.
+     */
     public static int encodeMeshlet(
             byte[] buffer,
             int size,
@@ -171,7 +179,9 @@ public final class MeshletCodec {
         return write;
     }
 
-    /** Decodes global vertex indices and tightly packed local triangle indices. */
+    /**
+     * Decodes global vertex indices and tightly packed local triangle indices.
+     */
     public static int decodeMeshlet(
             int[] vertices,
             int vertexCount,
@@ -182,7 +192,9 @@ public final class MeshletCodec {
         return decode(vertices, null, vertexCount, null, triangles, triangleCount, buffer, size);
     }
 
-    /** Decodes to unsigned 16-bit vertex indices and tightly packed local triangle indices. */
+    /**
+     * Decodes to unsigned 16-bit vertex indices and tightly packed local triangle indices.
+     */
     public static int decodeMeshlet(
             short[] vertices,
             int vertexCount,
@@ -193,7 +205,9 @@ public final class MeshletCodec {
         return decode(null, vertices, vertexCount, null, triangles, triangleCount, buffer, size);
     }
 
-    /** Decodes the triangle index triplet into the low 24 bits of one integer per triangle. */
+    /**
+     * Decodes the triangle index triplet into the low 24 bits of one integer per triangle.
+     */
     public static int decodeMeshletRaw(
             int[] vertices,
             int vertexCount,
@@ -204,7 +218,9 @@ public final class MeshletCodec {
         return decode(vertices, null, vertexCount, triangles, null, triangleCount, buffer, size);
     }
 
-    /** Decodes to unsigned 16-bit vertex indices and a packed integer per triangle. */
+    /**
+     * Decodes to unsigned 16-bit vertex indices and a packed integer per triangle.
+     */
     public static int decodeMeshlet(
             short[] vertices,
             int vertexCount,

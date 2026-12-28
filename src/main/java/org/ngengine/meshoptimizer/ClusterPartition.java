@@ -4,16 +4,18 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Agglomerative partitioning of clusters by shared vertices and optional spatial proximity. */
+/**
+ * Agglomerative partitioning of clusters by shared vertices and optional spatial proximity.
+ */
 public final strictfp class ClusterPartition {
     private ClusterPartition() {}
 
     private static final class Adjacency {
-        final int[] offsets;
-        final int[] clusters;
-        final int[] shared;
+        private final int[] offsets;
+        private final int[] clusters;
+        private final int[] shared;
 
-        Adjacency(int[] indices, int[] starts, int count, int vertexCount) {
+        private Adjacency(int[] indices, int[] starts, int count, int vertexCount) {
             int[] references = new int[vertexCount + 1];
             for (int i = 0; i < starts[count]; i++) {
                 references[indices[i]]++;
@@ -69,14 +71,14 @@ public final strictfp class ClusterPartition {
     }
 
     private static final class Group {
-        int root;
-        int next = -1;
-        int size = 1;
-        int vertices;
-        final float[] center = new float[3];
-        float radius;
+        private int root;
+        private int next = -1;
+        private int size = 1;
+        private int vertices;
+        private final float[] center = new float[3];
+        private float radius;
 
-        Group(int index, int vertices) {
+        private Group(int index, int vertices) {
             root = index;
             this.vertices = vertices;
         }
@@ -84,16 +86,16 @@ public final strictfp class ClusterPartition {
 
     // Heap tie ordering is part of the clustering heuristic.
     private static final class Heap {
-        final int[] ids;
-        final int[] weights;
-        int size;
+        private final int[] ids;
+        private final int[] weights;
+        private int size;
 
-        Heap(int capacity) {
+        private Heap(int capacity) {
             ids = new int[capacity];
             weights = new int[capacity];
         }
 
-        void push(int id, int weight) {
+        private void push(int id, int weight) {
             int i = size++;
             while (i > 0) {
                 int parent = (i - 1) / 2;
@@ -108,9 +110,10 @@ public final strictfp class ClusterPartition {
             weights[i] = weight;
         }
 
-        int pop() {
-            int result = ids[0];
-            int id = ids[--size], weight = weights[size];
+        private int pop() {
+            final int result = ids[0];
+            int id = ids[--size];
+            int weight = weights[size];
             int i = 0;
             while ((long) i * 2 + 1 < size) {
                 int child = i * 2 + 1;
@@ -175,8 +178,8 @@ public final strictfp class ClusterPartition {
     }
 
     private static final class Candidate {
-        int group;
-        int shared;
+        private int group;
+        private int shared;
     }
 
     private static void pick(
@@ -187,7 +190,7 @@ public final strictfp class ClusterPartition {
             boolean bounds,
             int[] accumulated,
             Candidate result) {
-        float expected = 1f / (float) Math.sqrt(groups[id].vertices);
+        final float expected = 1f / (float) Math.sqrt(groups[id].vertices);
         result.group = -1;
         result.shared = 0;
         float bestScore = 0;
@@ -213,7 +216,7 @@ public final strictfp class ClusterPartition {
                 float inverse = 1f / (float) Math.sqrt(groups[other].vertices);
                 float score = shared * (expected + inverse);
                 if (bounds) {
-                    score *= 1f + .4f * boundsScore(groups[id], groups[other]);
+                    score *= 1f + 0.4f * boundsScore(groups[id], groups[other]);
                 }
                 if (score > bestScore) {
                     result.group = other;
@@ -266,7 +269,8 @@ public final strictfp class ClusterPartition {
 
         float[] mean = new float[3];
         float[] variance = new float[3];
-        float running = 1, inverse = 1;
+        float running = 1;
+        float inverse = 1;
         for (int i = offset; i < offset + count; i++, running += 1f, inverse = 1f / running) {
             float[] point = groups[order[i]].center;
             for (int axis = 0; axis < 3; axis++) {
@@ -319,7 +323,9 @@ public final strictfp class ClusterPartition {
         group.radius = (float) Math.sqrt(radius);
     }
 
-    /** Writes a partition ID for every cluster and returns the number of partitions. */
+    /**
+     * Writes a partition ID for every cluster and returns the number of partitions.
+     */
     public static int partitionClusters(
             int[] destination,
             int[] clusterIndices,
@@ -337,9 +343,9 @@ public final strictfp class ClusterPartition {
                         && clusterCount <= destination.length
                         && targetPartitionSize > 0,
                 "Invalid cluster layout or target size");
-        int stride =
+        final int stride =
                 positions == null ? 0 : Checks.positions(positions, vertexCount, positionStride);
-        int maxSize =
+        final int maxSize =
                 (int)
                         Math.min(
                                 Integer.MAX_VALUE,
@@ -347,7 +353,8 @@ public final strictfp class ClusterPartition {
         int[] starts = new int[clusterCount + 1];
         int[] unique = new int[totalIndexCount];
         int[] visited = new int[vertexCount];
-        int input = 0, write = 0;
+        int input = 0;
+        int write = 0;
         for (int i = 0; i < clusterCount; i++) {
             int count = clusterIndexCounts[i];
             require(count > 0 && count <= totalIndexCount - input, "Invalid cluster index count");

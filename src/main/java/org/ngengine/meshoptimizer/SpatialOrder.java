@@ -4,7 +4,9 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Stable spatial reordering and point clustering. */
+/**
+ * Stable spatial reordering and point clustering.
+ */
 public final strictfp class SpatialOrder {
     private SpatialOrder() {}
 
@@ -78,7 +80,9 @@ public final strictfp class SpatialOrder {
         }
     }
 
-    /** Writes a Morton-ordered old-to-new vertex remap. */
+    /**
+     * Writes a Morton-ordered old-to-new vertex remap.
+     */
     public static void spatialSortRemap(
             int[] destination, float[] positions, int vertexCount, int positionStride) {
         int stride = Checks.positions(positions, vertexCount, positionStride);
@@ -107,7 +111,9 @@ public final strictfp class SpatialOrder {
         }
     }
 
-    /** Sorts triangles by the Morton order of their centroids. Supports in-place use. */
+    /**
+     * Sorts triangles by the Morton order of their centroids. Supports in-place use.
+     */
     public static void spatialSortTriangles(
             int[] destination,
             int[] indices,
@@ -139,7 +145,9 @@ public final strictfp class SpatialOrder {
         }
     }
 
-    /** Groups points into contiguous clusters, writing a new-to-old vertex order. */
+    /**
+     * Groups points into contiguous clusters, writing a new-to-old vertex order.
+     */
     public static void spatialClusterPoints(
             int[] destination,
             float[] positions,

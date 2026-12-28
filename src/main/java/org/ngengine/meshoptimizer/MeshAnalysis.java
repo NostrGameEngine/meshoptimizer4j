@@ -2,15 +2,27 @@ package org.ngengine.meshoptimizer;
 
 import static org.ngengine.meshoptimizer.Checks.require;
 
-/** Simulated vertex processing and memory access statistics for a mesh. */
+/**
+ * Simulated vertex processing and memory access statistics for a mesh.
+ */
 public final strictfp class MeshAnalysis {
     private MeshAnalysis() {}
 
-    /** Statistics from the FIFO vertex cache and warp simulation. */
+    /**
+     * Statistics from the FIFO vertex cache and warp simulation.
+     */
     public static final class VertexCacheStatistics {
         public final int verticesTransformed;
         public final int warpsExecuted;
+
+        /**
+         * Average cache miss ratio, measured in vertex transforms per triangle.
+         */
         public final float acmr;
+
+        /**
+         * Average transform to vertex ratio, measured in transforms per distinct referenced vertex.
+         */
         public final float atvr;
 
         private VertexCacheStatistics(int transformed, int warps, float acmr, float atvr) {
@@ -21,7 +33,9 @@ public final strictfp class MeshAnalysis {
         }
     }
 
-    /** Statistics from the direct-mapped cache simulation. */
+    /**
+     * Statistics from the direct-mapped cache simulation.
+     */
     public static final class VertexFetchStatistics {
         public final long bytesFetched;
         public final float overfetch;
@@ -32,7 +46,9 @@ public final strictfp class MeshAnalysis {
         }
     }
 
-    /** Measures vertex transforms, warps, ACMR and ATVR. Zero disables a warp or group limit. */
+    /**
+     * Measures vertex transforms, warps, ACMR and ATVR. Zero disables a warp or group limit.
+     */
     public static VertexCacheStatistics analyzeVertexCache(
             int[] indices,
             int indexCount,
@@ -96,7 +112,9 @@ public final strictfp class MeshAnalysis {
                 unique == 0 ? 0f : transforms / unique);
     }
 
-    /** Measures bytes fetched and overfetch for records of the specified size in bytes. */
+    /**
+     * Measures bytes fetched and overfetch for records of the specified size in bytes.
+     */
     public static VertexFetchStatistics analyzeVertexFetch(
             int[] indices, int indexCount, int vertexCount, int vertexSize) {
         Checks.indices(indices, indexCount, vertexCount);

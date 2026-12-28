@@ -4,7 +4,9 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** The meshoptimizer lossless triangle-list and index-sequence formats (versions 0 and 1). */
+/**
+ * The meshoptimizer lossless triangle-list and index-sequence formats (versions 0 and 1).
+ */
 public final class IndexCodec {
     private static final int TRIANGLE_HEADER = 0xe0;
     private static final int SEQUENCE_HEADER = 0xd0;
@@ -31,22 +33,24 @@ public final class IndexCodec {
     private IndexCodec() {}
 
     private static final class Fifo {
-        final long[] edges = new long[16];
-        final int[] vertices = new int[16];
-        int edgeOffset;
-        int vertexOffset;
+        private final long[] edges = new long[16];
+        private final int[] vertices = new int[16];
+        private int edgeOffset;
+        private int vertexOffset;
 
-        Fifo() {
+        private Fifo() {
             Arrays.fill(edges, -1L);
             Arrays.fill(vertices, -1);
         }
 
-        static long edge(int a, int b) {
+        private static long edge(int a, int b) {
             return ((long) a << 32) | Integer.toUnsignedLong(b);
         }
 
-        int findEdge(int a, int b, int c) {
-            long ab = edge(a, b), bc = edge(b, c), ca = edge(c, a);
+        private int findEdge(int a, int b, int c) {
+            long ab = edge(a, b);
+            long bc = edge(b, c);
+            long ca = edge(c, a);
             for (int i = 0; i < 16; i++) {
                 long edge = getEdge(i);
                 if (edge == ab) {
@@ -62,16 +66,16 @@ public final class IndexCodec {
             return -1;
         }
 
-        long getEdge(int age) {
+        private long getEdge(int age) {
             return edges[(edgeOffset - 1 - age) & 15];
         }
 
-        void pushEdge(int a, int b) {
+        private void pushEdge(int a, int b) {
             edges[edgeOffset] = edge(a, b);
             edgeOffset = (edgeOffset + 1) & 15;
         }
 
-        int findVertex(int vertex) {
+        private int findVertex(int vertex) {
             for (int i = 0; i < 16; i++) {
                 if (getVertex(i + 1) == vertex) {
                     return i;
@@ -80,11 +84,11 @@ public final class IndexCodec {
             return -1;
         }
 
-        int getVertex(int age) {
+        private int getVertex(int age) {
             return vertices[(vertexOffset - age) & 15];
         }
 
-        void pushVertex(int vertex, boolean advance) {
+        private void pushVertex(int vertex, boolean advance) {
             vertices[vertexOffset] = vertex;
             if (advance) {
                 vertexOffset = (vertexOffset + 1) & 15;
@@ -94,29 +98,29 @@ public final class IndexCodec {
 
     private static final class Cursor {
         private final byte[] buffer;
-        int position;
+        private int position;
 
-        Cursor(byte[] buffer, int position) {
+        private Cursor(byte[] buffer, int position) {
             this.buffer = buffer;
             this.position = position;
         }
 
-        void write(int value) {
+        private void write(int value) {
             buffer[position++] = (byte) value;
         }
 
-        int read() {
+        private int read() {
             return buffer[position++] & 255;
         }
 
-        void writeVarint(int value) {
+        private void writeVarint(int value) {
             do {
                 write((value & 127) | (Integer.compareUnsigned(value, 127) > 0 ? 128 : 0));
                 value >>>= 7;
             } while (value != 0);
         }
 
-        int readVarint() {
+        private int readVarint() {
             int value = read();
             if (value < 128) {
                 return value;
@@ -132,11 +136,11 @@ public final class IndexCodec {
             return result;
         }
 
-        void writeIndex(int index, int last) {
+        private void writeIndex(int index, int last) {
             writeVarint(zigzag(index - last));
         }
 
-        int readIndex(int last) {
+        private int readIndex(int last) {
             return last + unzigzag(readVarint());
         }
     }
@@ -157,7 +161,9 @@ public final class IndexCodec {
         require(version == 0 || version == 1, "Unsupported index encode version");
     }
 
-    /** Encodes a triangle list with format version 1. */
+    /**
+     * Encodes a triangle list with format version 1.
+     */
     public static int encodeIndexBuffer(byte[] buffer, int size, int[] indices, int count) {
         return encodeIndexBuffer(buffer, size, indices, count, 1);
     }
@@ -188,8 +194,8 @@ public final class IndexCodec {
             int code = 1 + i / 3;
             if (edge >= 0 && edge >> 2 < 15) {
                 int rotation = edge & 3;
-                int a = indices[i + ROTATIONS[rotation]];
-                int b = indices[i + ROTATIONS[rotation + 1]];
+                final int a = indices[i + ROTATIONS[rotation]];
+                final int b = indices[i + ROTATIONS[rotation + 1]];
                 int c = indices[i + ROTATIONS[rotation + 2]];
                 int fc = fifo.findVertex(c);
                 int fec = fc >= 1 && fc < maxFifo ? fc : c == next ? 0 : 15;
@@ -296,14 +302,18 @@ public final class IndexCodec {
         return Math.max(1, Long.SIZE - Long.numberOfLeadingZeros(Math.max(0, vertexCount - 1)));
     }
 
-    /** Returns the upstream worst-case triangle encoding size. */
+    /**
+     * Returns the upstream worst-case triangle encoding size.
+     */
     public static int encodeIndexBufferBound(int count, long vertexCount) {
         Checks.triangles(count);
         int groups = (vertexBits(vertexCount) + 7) / 7;
         return Math.toIntExact(17L + (long) (count / 3) * (2 + 3 * groups));
     }
 
-    /** Returns the upstream worst-case sequence encoding size. */
+    /**
+     * Returns the upstream worst-case sequence encoding size.
+     */
     public static int encodeIndexSequenceBound(int count, long vertexCount) {
         require(count >= 0, "Invalid index count");
         int groups = (vertexBits(vertexCount) + 8) / 7;
@@ -326,12 +336,16 @@ public final class IndexCodec {
                 : -1;
     }
 
-    /** Decodes a triangle list. Returns 0 on success or an upstream negative error code. */
+    /**
+     * Decodes a triangle list. Returns 0 on success or an upstream negative error code.
+     */
     public static int decodeIndexBuffer(int[] destination, int count, byte[] buffer, int size) {
         return decodeTriangles(destination, null, count, buffer, size);
     }
 
-    /** Decodes a triangle list to raw unsigned 16-bit indices. */
+    /**
+     * Decodes a triangle list to raw unsigned 16-bit indices.
+     */
     public static int decodeIndexBuffer(short[] destination, int count, byte[] buffer, int size) {
         return decodeTriangles(null, destination, count, buffer, size);
     }
@@ -373,7 +387,9 @@ public final class IndexCodec {
 
         for (int i = 0; i < faces; i++) {
             int code = buffer[1 + i] & 255;
-            int a, b, c;
+            int a;
+            int b;
+            int c;
             if (code < 0xf0) {
                 long edge = fifo.getEdge(code >>> 4);
                 a = (int) (edge >>> 32);
@@ -386,7 +402,8 @@ public final class IndexCodec {
                     if (data.position > end) {
                         return -2;
                     }
-                    last = c = fec != 15 ? last + (fec * 2 - 27) : data.readIndex(last);
+                    c = fec != 15 ? last + (fec * 2 - 27) : data.readIndex(last);
+                    last = c;
                     fifo.pushVertex(c, true);
                 }
                 fifo.pushEdge(c, b);
@@ -399,7 +416,7 @@ public final class IndexCodec {
                 int aux = table ? buffer[end + (code & 15)] & 255 : data.read();
                 int fea = code == 0xff ? 15 : 0;
                 int feb = aux >>> 4;
-                int fec = aux & 15;
+                final int fec = aux & 15;
                 if (!table && aux == 0) {
                     next = 0;
                 }
@@ -408,13 +425,16 @@ public final class IndexCodec {
                 c = fec == 0 ? next++ : fifo.getVertex(fec);
                 if (!table) {
                     if (fea == 15) {
-                        last = a = data.readIndex(last);
+                        a = data.readIndex(last);
+                        last = a;
                     }
                     if (feb == 15) {
-                        last = b = data.readIndex(last);
+                        b = data.readIndex(last);
+                        last = b;
                     }
                     if (fec == 15) {
-                        last = c = data.readIndex(last);
+                        c = data.readIndex(last);
+                        last = c;
                     }
                 }
                 fifo.pushVertex(a, true);
@@ -432,12 +452,16 @@ public final class IndexCodec {
         return data.position == end ? 0 : -3;
     }
 
-    /** Encodes an arbitrary index sequence with format version 1. */
+    /**
+     * Encodes an arbitrary index sequence with format version 1.
+     */
     public static int encodeIndexSequence(byte[] buffer, int size, int[] indices, int count) {
         return encodeIndexSequence(buffer, size, indices, count, 1);
     }
 
-    /** Encodes an index sequence with the chosen version. Returns zero on insufficient capacity. */
+    /**
+     * Encodes an index sequence with the chosen version. Returns zero on insufficient capacity.
+     */
     public static int encodeIndexSequence(
             byte[] buffer, int size, int[] indices, int count, int version) {
         validateEncode(buffer, size, indices, count, version);
@@ -467,12 +491,16 @@ public final class IndexCodec {
         return data.position + 4;
     }
 
-    /** Decodes an index sequence. Returns 0 on success or an upstream negative error code. */
+    /**
+     * Decodes an index sequence. Returns 0 on success or an upstream negative error code.
+     */
     public static int decodeIndexSequence(int[] destination, int count, byte[] buffer, int size) {
         return decodeSequence(destination, null, count, buffer, size);
     }
 
-    /** Decodes an index sequence to raw unsigned 16-bit indices. */
+    /**
+     * Decodes an index sequence to raw unsigned 16-bit indices.
+     */
     public static int decodeIndexSequence(short[] destination, int count, byte[] buffer, int size) {
         return decodeSequence(null, destination, count, buffer, size);
     }

@@ -5,13 +5,32 @@ import static org.ngengine.meshoptimizer.Checks.require;
 import java.util.Arrays;
 import java.util.Objects;
 
-/** Vertex encoding filters for octahedral vectors, quaternions, exponential values and colors. */
+/**
+ * Vertex encoding filters for octahedral vectors, quaternions, exponential values and colors.
+ */
 public final strictfp class VertexFilters {
-    /** Exponent sharing policy for the exponential filter. */
+    /**
+     * Exponent sharing policy for the exponential filter.
+     */
     public enum ExponentMode {
+        /**
+         * Chooses an exponent independently for each value.
+         */
         SEPARATE,
+
+        /**
+         * Shares one exponent across the components of each vector.
+         */
         SHARED_VECTOR,
+
+        /**
+         * Shares an exponent across all vectors for each component.
+         */
         SHARED_COMPONENT,
+
+        /**
+         * Clamps each exponent to zero or higher before accounting for mantissa precision.
+         */
         CLAMPED
     }
 
@@ -43,7 +62,9 @@ public final strictfp class VertexFilters {
         return (int) (value * scale + (value >= 0 ? 0.5f : -0.5f));
     }
 
-    /** Encodes vector xyz and an independent w into four signed 8- or 16-bit components. */
+    /**
+     * Encodes vector xyz and an independent w into four signed 8- or 16-bit components.
+     */
     public static void encodeFilterOct(
             byte[] destination, int count, int stride, int bits, float[] data) {
         validate(destination, count, stride, bits, 2);
@@ -53,7 +74,10 @@ public final strictfp class VertexFilters {
         for (int i = 0; i < count; i++) {
             int in = i * 4;
             int out = i * stride;
-            float x = data[in], y = data[in + 1], z = data[in + 2], w = data[in + 3];
+            float x = data[in];
+            float y = data[in + 1];
+            float z = data[in + 2];
+            final float w = data[in + 3];
             float length = Math.abs(x) + Math.abs(y) + Math.abs(z);
             float scale = length == 0 ? 0 : 1f / length;
             x *= scale;
@@ -67,7 +91,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Decodes octahedral vectors in place, preserving the fourth component. */
+    /**
+     * Decodes octahedral vectors in place, preserving the fourth component.
+     */
     public static void decodeFilterOct(byte[] buffer, int count, int stride) {
         validate(buffer, count, stride, 2, 2);
         int width = stride / 4;
@@ -87,7 +113,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Encodes quaternions as four little-endian 16-bit components per record. */
+    /**
+     * Encodes quaternions as four little-endian 16-bit components per record.
+     */
     public static void encodeFilterQuat(
             byte[] destination, int count, int stride, int bits, float[] data) {
         require(stride == 8, "Quaternion filter requires an 8-byte stride");
@@ -113,7 +141,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Decodes quaternion records in place to signed normalized 16-bit components. */
+    /**
+     * Decodes quaternion records in place to signed normalized 16-bit components.
+     */
     public static void decodeFilterQuat(byte[] buffer, int count, int stride) {
         require(stride == 8, "Quaternion filter requires an 8-byte stride");
         validate(buffer, count, stride, 4, 4);
@@ -126,13 +156,13 @@ public final strictfp class VertexFilters {
             float y = signed(buffer, out + 2, 2);
             float z = signed(buffer, out + 4, 2);
             float ww = (s * s) * 2f - x * x - y * y - z * z;
-            float w = (float) Math.sqrt(ww >= 0 ? ww : 0f);
+            final float w = (float) Math.sqrt(ww >= 0 ? ww : 0f);
             float factor = scale / s;
             int largest = packed & 3;
             put(buffer, out + 2 * ((largest + 1) & 3), roundSigned(x, factor), 2);
             put(buffer, out + 2 * ((largest + 2) & 3), roundSigned(y, factor), 2);
             put(buffer, out + 2 * ((largest + 3) & 3), roundSigned(z, factor), 2);
-            put(buffer, out + 2 * largest, (int) (w * factor + .5f), 2);
+            put(buffer, out + 2 * largest, (int) (w * factor + 0.5f), 2);
         }
     }
 
@@ -144,7 +174,9 @@ public final strictfp class VertexFilters {
         return Float.intBitsToFloat((value + 127) << 23);
     }
 
-    /** Encodes each input float to a 24-bit signed mantissa and an 8-bit signed exponent. */
+    /**
+     * Encodes each input float to a 24-bit signed mantissa and an 8-bit signed exponent.
+     */
     public static void encodeFilterExp(
             int[] destination, int count, int stride, int bits, float[] data, ExponentMode mode) {
         require(
@@ -195,7 +227,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Decodes exponential records in place to raw IEEE-754 float bits. */
+    /**
+     * Decodes exponential records in place to raw IEEE-754 float bits.
+     */
     public static void decodeFilterExp(int[] buffer, int count, int stride) {
         require(stride > 0 && stride % 4 == 0, "Invalid exponential filter stride");
         int components = stride / 4;
@@ -208,7 +242,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Encodes RGBA as YCoCg-R and a reduced-precision alpha component. */
+    /**
+     * Encodes RGBA as YCoCg-R and a reduced-precision alpha component.
+     */
     public static void encodeFilterColor(
             byte[] destination, int count, int stride, int bits, float[] data) {
         validate(destination, count, stride, bits, 2);
@@ -224,7 +260,7 @@ public final strictfp class VertexFilters {
             int tmp = b + co;
             int cg = (g - tmp) / 2;
             int y = tmp + cg;
-            int a = (Quantization.quantizeUnorm(data[in + 3], bits) >>> 1) | (1 << (bits - 1));
+            final int a = (Quantization.quantizeUnorm(data[in + 3], bits) >>> 1) | (1 << (bits - 1));
             put(destination, out, y, width);
             put(destination, out + width, co, width);
             put(destination, out + width * 2, cg, width);
@@ -232,7 +268,9 @@ public final strictfp class VertexFilters {
         }
     }
 
-    /** Restores RGBA to unsigned normalized 8- or 16-bit components in place. */
+    /**
+     * Restores RGBA to unsigned normalized 8- or 16-bit components in place.
+     */
     public static void decodeFilterColor(byte[] buffer, int count, int stride) {
         validate(buffer, count, stride, 2, 2);
         int width = stride / 4;
@@ -248,13 +286,15 @@ public final strictfp class VertexFilters {
             int y = unsigned(buffer, out, width);
             int co = signed(buffer, out + width, width);
             int cg = signed(buffer, out + width * 2, width);
-            int r = y + co - cg, g = y + cg, b = y - co - cg;
+            int r = y + co - cg;
+            int g = y + cg;
+            final int b = y - co - cg;
             a = ((a << 1) & range) | (a & 1);
             float scale = max / range;
-            put(buffer, out, (int) (r * scale + .5f), width);
-            put(buffer, out + width, (int) (g * scale + .5f), width);
-            put(buffer, out + width * 2, (int) (b * scale + .5f), width);
-            put(buffer, out + width * 3, (int) (a * scale + .5f), width);
+            put(buffer, out, (int) (r * scale + 0.5f), width);
+            put(buffer, out + width, (int) (g * scale + 0.5f), width);
+            put(buffer, out + width * 2, (int) (b * scale + 0.5f), width);
+            put(buffer, out + width * 3, (int) (a * scale + 0.5f), width);
         }
     }
 }

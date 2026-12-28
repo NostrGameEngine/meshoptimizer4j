@@ -4,7 +4,9 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** The meshoptimizer lossless vertex-buffer format (versions 0 and 1). */
+/**
+ * The meshoptimizer lossless vertex-buffer format (versions 0 and 1).
+ */
 public final class VertexCodec {
     private static final int HEADER = 0xa0;
     private static final int BLOCK_BYTES = 8192;
@@ -337,7 +339,9 @@ public final class VertexCodec {
         require(stride > 0 && stride <= 256 && stride % 4 == 0, "Invalid vertex codec stride");
     }
 
-    /** Encodes tightly packed records with version 1 and the upstream default compression level. */
+    /**
+     * Encodes tightly packed records with version 1 and the upstream default compression level.
+     */
     public static int encodeVertexBuffer(
             byte[] buffer, int size, byte[] vertices, int count, int stride) {
         return encodeVertexBufferLevel(buffer, size, vertices, count, stride, 2, 1);
@@ -429,7 +433,9 @@ public final class VertexCodec {
         return write + padded;
     }
 
-    /** Returns the upstream worst-case encoding size for tightly packed vertex records. */
+    /**
+     * Returns the upstream worst-case encoding size for tightly packed vertex records.
+     */
     public static int encodeVertexBufferBound(int count, int stride) {
         validateStride(stride);
         require(count >= 0, "Invalid vertex count");
@@ -440,7 +446,9 @@ public final class VertexCodec {
                 1 + blockCount * bytesPerBlock + Math.max(stride + stride / 4, TAIL_MIN_V0));
     }
 
-    /** Returns the encoded vertex format version or -1 if the header is invalid. */
+    /**
+     * Returns the encoded vertex format version or -1 if the header is invalid.
+     */
     public static int decodeVertexVersion(byte[] buffer, int size) {
         require(size >= 0 && size <= buffer.length, "Invalid vertex codec size");
         if (size == 0 || (buffer[0] & 0xf0) != HEADER || (buffer[0] & 15) > 1) {

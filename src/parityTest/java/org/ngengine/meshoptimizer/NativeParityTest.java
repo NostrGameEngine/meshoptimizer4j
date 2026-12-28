@@ -1,9 +1,9 @@
 package org.ngengine.meshoptimizer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 final class NativeParityTest {
     static IntStream seeds() {
@@ -32,7 +34,7 @@ final class NativeParityTest {
         int side = seed < 3 ? 0 : 4 + seed % 9;
         int vertices = seed == 0 ? 0 : Math.max(12, side * side + 12);
         int stride = 3 + seed % 5;
-        int strideBytes = stride * 4;
+        final int strideBytes = stride * 4;
         float[] positions = new float[vertices * stride];
         for (int i = 0; i < vertices; i++) {
             positions[i * stride] = side == 0 ? i : i % side;
@@ -70,7 +72,7 @@ final class NativeParityTest {
         System.arraycopy(special, 0, sampleBits, 0, special.length);
         int clusterSize = seed % 8 + 1;
         int restart = seed % 2 == 0 ? 0 : -1;
-        float threshold = 1.01f + (seed % 4) * .15f;
+        float threshold = 1.01f + (seed % 4) * 0.15f;
         Map<String, int[]> nativeResults =
                 oracle(
                         vertices,
@@ -83,7 +85,7 @@ final class NativeParityTest {
                         sampleBits,
                         seed);
         int[] output = new int[mesh.length];
-        int[] remap = new int[vertices];
+        final int[] remap = new int[vertices];
 
         VertexCache.optimizeVertexCache(output, mesh, mesh.length, vertices);
         match(nativeResults, "cache", output);
@@ -120,7 +122,7 @@ final class NativeParityTest {
         ByteBuffer bytes = ByteBuffer.allocate(positions.length * 4).order(ByteOrder.LITTLE_ENDIAN);
         bytes.asFloatBuffer().put(positions);
         byte[] source = bytes.array();
-        byte[] packed = new byte[source.length];
+        final byte[] packed = new byte[source.length];
         int count =
                 VertexRemap.generateVertexRemap(
                         remap, mesh, mesh.length, source, vertices, strideBytes);
@@ -147,7 +149,7 @@ final class NativeParityTest {
                         positions,
                         vertices,
                         strideBytes,
-                        (left, right) -> (left & 1) == (right & 1));
+                        (int left, int right) -> (left & 1) == (right & 1));
         match(nativeResults, "custom-count", count);
         match(nativeResults, "custom", remap);
 
@@ -246,10 +248,10 @@ final class NativeParityTest {
                                     : i % 11 == 0
                                             ? Simplification.VERTEX_PROTECT
                                             : i % 13 == 0 ? Simplification.VERTEX_PRIORITY : 0);
-            attributes[i * 2] = positions[i * stride] * .125f;
-            attributes[i * 2 + 1] = positions[i * stride + 2] * .25f;
+            attributes[i * 2] = positions[i * stride] * 0.125f;
+            attributes[i * 2 + 1] = positions[i * stride + 2] * 0.25f;
         }
-        float[] weights = {.4f, .75f};
+        final float[] weights = {0.4f, 0.75f};
         int target = mesh.length / 6 * 3;
         float[] error = new float[1];
         count =
@@ -261,7 +263,7 @@ final class NativeParityTest {
                         vertices,
                         strideBytes,
                         target,
-                        .5f,
+                        0.5f,
                         0,
                         error);
         match(nativeResults, "simplify", Arrays.copyOf(output, count));
@@ -286,7 +288,7 @@ final class NativeParityTest {
                         2,
                         locks,
                         target,
-                        .5f,
+                        0.5f,
                         options,
                         error);
         match(nativeResults, "simplify-attributes", Arrays.copyOf(output, count));
@@ -306,7 +308,7 @@ final class NativeParityTest {
                         2,
                         locks,
                         target,
-                        .5f,
+                        0.5f,
                         options,
                         error);
         match(nativeResults, "simplify-update", Arrays.copyOf(output, count));
@@ -330,13 +332,13 @@ final class NativeParityTest {
                         strideBytes,
                         locks,
                         target,
-                        .5f,
+                        0.5f,
                         error);
         match(nativeResults, "simplify-sloppy", Arrays.copyOf(output, count));
         match(nativeResults, "simplify-sloppy-error", bits(error[0]));
         count =
                 Simplification.simplifyPrune(
-                        output, mesh, mesh.length, positions, vertices, strideBytes, .125f);
+                        output, mesh, mesh.length, positions, vertices, strideBytes, 0.125f);
         match(nativeResults, "simplify-prune", Arrays.copyOf(output, count));
         count =
                 Simplification.simplifyPoints(
@@ -346,7 +348,7 @@ final class NativeParityTest {
                         strideBytes,
                         positions,
                         strideBytes,
-                        .25f,
+                        0.25f,
                         vertices / 3);
         match(nativeResults, "simplify-points", Arrays.copyOf(remap, count));
         match(
@@ -405,7 +407,7 @@ final class NativeParityTest {
                 nativeResults,
                 "position-exponent",
                 Quantization.computePositionExponent(
-                        new float[] {-18.25f, -300000f, -.5f},
+                        new float[] {-18.25f, -300000f, -0.5f},
                         new float[] {800.5f, 60f, 10000000f},
                         -16,
                         16));
@@ -432,10 +434,11 @@ final class NativeParityTest {
             int stride,
             int seed) {
         int strideBytes = stride * 4;
-        int maxVertices = 8, minTriangles = 2, maxTriangles = 6;
-        Meshlets.Meshlet[] meshlets =
-                new Meshlets.Meshlet
-                        [Meshlets.buildMeshletsBound(mesh.length, maxVertices, minTriangles)];
+        int maxVertices = 8;
+        int minTriangles = 2;
+        int maxTriangles = 6;
+        int capacity = Meshlets.buildMeshletsBound(mesh.length, maxVertices, minTriangles);
+        Meshlets.Meshlet[] meshlets = new Meshlets.Meshlet[capacity];
         match(results, "meshlet-build-bound", meshlets.length);
         int[] vertices = new int[mesh.length];
         byte[] triangles = new byte[mesh.length];
@@ -467,7 +470,7 @@ final class NativeParityTest {
                                     strideBytes,
                                     maxVertices,
                                     maxTriangles,
-                                    .25f);
+                                    0.25f);
                     break;
                 case 2:
                     count =
@@ -483,8 +486,8 @@ final class NativeParityTest {
                                     maxVertices,
                                     minTriangles,
                                     maxTriangles,
-                                    .25f,
-                                    .5f);
+                                    0.25f,
+                                    0.5f);
                     break;
                 default:
                     count =
@@ -500,7 +503,7 @@ final class NativeParityTest {
                                     maxVertices,
                                     minTriangles,
                                     maxTriangles,
-                                    .5f);
+                                    0.5f);
                     break;
             }
             int[] description = new int[count * 4];
@@ -539,7 +542,7 @@ final class NativeParityTest {
                 MeshletUtilities.computeSphereBounds(positions, vertexCount, strideBytes, null, 0));
         float[] radii = new float[vertexCount];
         for (int i = 0; i < vertexCount; i++) {
-            radii[i] = (i % 7) * .125f;
+            radii[i] = (i % 7) * 0.125f;
         }
         matchBounds(
                 results,
@@ -584,7 +587,8 @@ final class NativeParityTest {
                         localTriangles,
                         mesh.length / 3);
         match(results, "meshlet-encoded", unsigned(encoded, used));
-        int[] decodedVertices = new int[count], decodedTriangles = new int[mesh.length / 3];
+        int[] decodedVertices = new int[count];
+        int[] decodedTriangles = new int[mesh.length / 3];
         assertEquals(
                 0,
                 MeshletCodec.decodeMeshletRaw(
@@ -605,7 +609,8 @@ final class NativeParityTest {
         match(results, "meshlet-byte-tris", unsigned(byteTriangles, byteTriangles.length));
 
         int clusters = (mesh.length + 5) / 6;
-        int[] clusterSizes = new int[clusters], groups = new int[clusters];
+        int[] clusterSizes = new int[clusters];
+        int[] groups = new int[clusters];
         Arrays.fill(clusterSizes, 6);
         if (clusters > 0) {
             clusterSizes[clusters - 1] = mesh.length - (clusters - 1) * 6;
@@ -635,13 +640,13 @@ final class NativeParityTest {
         float[] normals = new float[vertexCount * 3];
         float[] filterData = new float[vertexCount * 4];
         for (int i = 0; i < vertexCount; i++) {
-            uv[i * 2] = positions[i * stride] * .125f;
-            uv[i * 2 + 1] = positions[i * stride + 1] * .125f;
+            uv[i * 2] = positions[i * stride] * 0.125f;
+            uv[i * 2 + 1] = positions[i * stride + 1] * 0.125f;
             normals[i * 3 + 2] = 1f;
-            filterData[i * 4] = (i % 17 - 8) * .125f;
-            filterData[i * 4 + 1] = (i % 7 - 3) * .25f;
-            filterData[i * 4 + 2] = (i % 11) * -.0625f;
-            filterData[i * 4 + 3] = .25f;
+            filterData[i * 4] = (i % 17 - 8) * 0.125f;
+            filterData[i * 4 + 1] = (i % 7 - 3) * 0.25f;
+            filterData[i * 4 + 2] = (i % 11) * -0.0625f;
+            filterData[i * 4 + 3] = 0.25f;
         }
         TangentSpace.generateTangents(
                 corners,
@@ -686,16 +691,18 @@ final class NativeParityTest {
             match(results, "exp-dec-" + mode.ordinal(), exp);
         }
 
-        int states = seed % 2 == 0 ? 2 : 4;
-        int width = 17, height = 13, pitch = 37;
+        final int states = seed % 2 == 0 ? 2 : 4;
+        int width = 17;
+        int height = 13;
+        int pitch = 37;
         byte[] texture = new byte[pitch * height];
         for (int i = 0; i < texture.length; i++) {
             texture[i] = (byte) (i * 43 + seed * 31);
         }
         byte[] levels = new byte[mesh.length / 3];
-        int[] sources = new int[levels.length],
-                offsets = new int[levels.length],
-                maps = new int[levels.length];
+        int[] sources = new int[levels.length];
+        final int[] offsets = new int[levels.length];
+        int[] maps = new int[levels.length];
         int mapCount =
                 OpacityMaps.opacityMapMeasure(
                         levels,
@@ -709,7 +716,7 @@ final class NativeParityTest {
                         width,
                         height,
                         5,
-                        seed % 3 == 0 ? 0f : .75f);
+                        seed % 3 == 0 ? 0f : 0.75f);
         match(results, "opacity-levels", unsigned(levels, mapCount));
         match(results, "opacity-sources", Arrays.copyOf(sources, mapCount));
         match(results, "opacity-indices", maps);

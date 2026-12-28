@@ -4,13 +4,18 @@ import static org.ngengine.meshoptimizer.Checks.require;
 
 import java.util.Arrays;
 
-/** Groups triangle lists into meshlets for mesh shading and clustered rendering. */
+/**
+ * Groups triangle lists into meshlets for mesh shading and clustered rendering.
+ */
 public final strictfp class Meshlets {
     private static final int MAX_SEEDS = 256;
     private static final int ADD_SEEDS = 4;
     private static final int MAX_TREE_DEPTH = 50;
 
-    /** Ranges in the meshlet vertex and triangle arrays. Triangle offsets are measured in bytes. */
+    /**
+     * Ranges in the meshlet vertex and triangle arrays. Vertex offsets count indices and
+     * triangle offsets count bytes. Each triangle uses three local vertex indices.
+     */
     public static final class Meshlet {
         public final int vertexOffset;
         public final int triangleOffset;
@@ -26,33 +31,42 @@ public final strictfp class Meshlets {
     }
 
     private static final class Cursor {
-        int vertexOffset;
-        int triangleOffset;
-        int vertexCount;
-        int triangleCount;
+        private int vertexOffset;
+        private int triangleOffset;
+        private int vertexCount;
+        private int triangleCount;
 
-        Meshlet snapshot() {
+        private Meshlet snapshot() {
             return new Meshlet(vertexOffset, triangleOffset, vertexCount, triangleCount);
         }
     }
 
     private static final class Cone {
-        float px, py, pz;
-        float nx, ny, nz;
+        private float px;
+        private float py;
+        private float pz;
+        private float nx;
+        private float ny;
+        private float nz;
 
-        void clear() {
-            px = py = pz = nx = ny = nz = 0f;
+        private void clear() {
+            px = 0f;
+            py = 0f;
+            pz = 0f;
+            nx = 0f;
+            ny = 0f;
+            nz = 0f;
         }
     }
 
-    private static final class KDTree {
-        final int[] axes;
-        final int[] children;
-        final int[] pointsOrSplits;
-        final Cone[] points;
-        final int[] order;
+    private static final class KdTree {
+        private final int[] axes;
+        private final int[] children;
+        private final int[] pointsOrSplits;
+        private final Cone[] points;
+        private final int[] order;
 
-        KDTree(Cone[] points) {
+        private KdTree(Cone[] points) {
             this.points = points;
             order = new int[points.length];
             int size = Math.multiplyExact(points.length, 2);
@@ -81,7 +95,8 @@ public final strictfp class Meshlets {
             float[] mean = new float[3];
             float[] variance = new float[3];
 
-            float runningCount = 1, inverse = 1;
+            float runningCount = 1;
+            float inverse = 1;
             for (int i = start;
                     i < start + count;
                     i++, runningCount += 1f, inverse = 1f / runningCount) {
@@ -119,7 +134,7 @@ public final strictfp class Meshlets {
             return build(next, middle, count - leftCount, depth + 1);
         }
 
-        void nearest(int node, boolean[] emitted, Cone position, Nearest result) {
+        private void nearest(int node, boolean[] emitted, Cone position, Nearest result) {
             int count = children[node];
             if (count == 0) {
                 return;
@@ -159,16 +174,16 @@ public final strictfp class Meshlets {
     }
 
     private static final class Nearest {
-        int index;
-        float limit;
+        private int index;
+        private float limit;
     }
 
     private static final class TriangleAdjacency {
-        final int[] counts;
-        final int[] offsets;
-        final int[] data;
+        private final int[] counts;
+        private final int[] offsets;
+        private final int[] data;
 
-        TriangleAdjacency(int[] indices, int indexCount, int vertexCount) {
+        private TriangleAdjacency(int[] indices, int indexCount, int vertexCount) {
             counts = new int[vertexCount];
             offsets = new int[vertexCount];
             data = new int[indexCount];
@@ -190,7 +205,7 @@ public final strictfp class Meshlets {
             }
         }
 
-        void remove(int vertex, int triangle) {
+        private void remove(int vertex, int triangle) {
             int offset = offsets[vertex];
             int size = counts[vertex];
             for (int i = 0; i < size; i++) {
@@ -210,7 +225,9 @@ public final strictfp class Meshlets {
     }
 
     private static float distance(Cone point, float x, float y, float z) {
-        float dx = point.px - x, dy = point.py - y, dz = point.pz - z;
+        float dx = point.px - x;
+        float dy = point.py - y;
+        float dz = point.pz - z;
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
@@ -221,13 +238,17 @@ public final strictfp class Meshlets {
             int a = indices[i * 3] * stride;
             int b = indices[i * 3 + 1] * stride;
             int c = indices[i * 3 + 2] * stride;
-            float ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1];
+            float ux = positions[b] - positions[a];
+            float uy = positions[b + 1] - positions[a + 1];
             float uz = positions[b + 2] - positions[a + 2];
-            float vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1];
+            float vx = positions[c] - positions[a];
+            float vy = positions[c + 1] - positions[a + 1];
             float vz = positions[c + 2] - positions[a + 2];
-            float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            float nx = uy * vz - uz * vy;
+            float ny = uz * vx - ux * vz;
+            float nz = ux * vy - uy * vx;
             float area = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-            float inverse = area == 0f ? 0f : 1f / area;
+            final float inverse = area == 0f ? 0f : 1f / area;
             Cone result = new Cone();
             result.px = (positions[a] + positions[b] + positions[c]) / 3f;
             result.py = (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3f;
@@ -244,7 +265,7 @@ public final strictfp class Meshlets {
     private static void meshletCone(Cone result, Cone sum, int triangleCount) {
         float centerScale = triangleCount == 0 ? 0f : 1f / triangleCount;
         float length = sum.nx * sum.nx + sum.ny * sum.ny + sum.nz * sum.nz;
-        float axisScale = length == 0f ? 0f : 1f / (float) Math.sqrt(length);
+        final float axisScale = length == 0f ? 0f : 1f / (float) Math.sqrt(length);
         result.px = sum.px * centerScale;
         result.py = sum.py * centerScale;
         result.pz = sum.pz * centerScale;
@@ -352,7 +373,9 @@ public final strictfp class Meshlets {
         return used;
     }
 
-    /** Builds meshlets in input triangle order. */
+    /**
+     * Builds meshlets in input triangle order.
+     */
     public static int buildMeshletsScan(
             Meshlet[] meshlets,
             int[] vertices,
@@ -397,7 +420,9 @@ public final strictfp class Meshlets {
         return output;
     }
 
-    /** Builds meshlets using connectivity and spatial scoring. */
+    /**
+     * Builds meshlets using connectivity and spatial scoring.
+     */
     public static int buildMeshlets(
             Meshlet[] meshlets,
             int[] vertices,
@@ -426,7 +451,9 @@ public final strictfp class Meshlets {
                 0f);
     }
 
-    /** Builds meshlets with flexible triangle counts and an optional spatial split threshold. */
+    /**
+     * Builds meshlets with flexible triangle counts and an optional spatial split threshold.
+     */
     public static int buildMeshletsFlex(
             Meshlet[] meshlets,
             int[] vertices,
@@ -466,9 +493,11 @@ public final strictfp class Meshlets {
         float area = computeCones(cones, indices, positions, stride);
         float averageArea = area / faceCount * 0.5f;
         float radius = (float) Math.sqrt(averageArea * maxTriangles) * 0.5f;
-        KDTree tree = new KDTree(cones);
+        KdTree tree = new KdTree(cones);
 
-        float x = Float.MAX_VALUE, y = Float.MAX_VALUE, z = Float.MAX_VALUE;
+        float x = Float.MAX_VALUE;
+        float y = Float.MAX_VALUE;
+        float z = Float.MAX_VALUE;
         for (Cone cone : cones) {
             x = x > cone.px ? cone.px : x;
             y = y > cone.py ? cone.py : y;
@@ -545,7 +574,9 @@ public final strictfp class Meshlets {
                 }
             }
 
-            int a = indices[best * 3], b = indices[best * 3 + 1], c = indices[best * 3 + 2];
+            int a = indices[best * 3];
+            int b = indices[best * 3 + 1];
+            int c = indices[best * 3 + 2];
             int next =
                     append(
                             cursor,
@@ -583,7 +614,9 @@ public final strictfp class Meshlets {
         return output;
     }
 
-    /** Builds spatial meshlets using surface-area heuristic subdivision for ray tracing. */
+    /**
+     * Builds spatial meshlets using surface-area heuristic subdivision for ray tracing.
+     */
     public static int buildMeshletsSpatial(
             Meshlet[] meshlets,
             int[] vertices,
@@ -665,23 +698,23 @@ public final strictfp class Meshlets {
     }
 
     private static final class SpatialBuilder {
-        final int[] indices;
-        final short[] used;
-        final int maxVertices;
-        final int minTriangles;
-        final int maxTriangles;
-        final float fillWeight;
-        final int[][] axes;
-        final boolean[] boundary;
-        final boolean[] sides;
-        final int[] temporary;
-        final int[] vertexTotals;
-        final float[] boxes;
-        final float[] areas;
-        final float[] leftBox = new float[6];
-        final float[] rightBox = new float[6];
+        private final int[] indices;
+        private final short[] used;
+        private final int maxVertices;
+        private final int minTriangles;
+        private final int maxTriangles;
+        private final float fillWeight;
+        private final int[][] axes;
+        private final boolean[] boundary;
+        private final boolean[] sides;
+        private final int[] temporary;
+        private final int[] vertexTotals;
+        private final float[] boxes;
+        private final float[] areas;
+        private final float[] leftBox = new float[6];
+        private final float[] rightBox = new float[6];
 
-        SpatialBuilder(
+        private SpatialBuilder(
                 int[] indices,
                 int indexCount,
                 float[] positions,
@@ -711,7 +744,9 @@ public final strictfp class Meshlets {
                 int b = indices[i * 3 + 1] * stride;
                 int c = indices[i * 3 + 2] * stride;
                 for (int k = 0; k < 3; k++) {
-                    float va = positions[a + k], vb = positions[b + k], vc = positions[c + k];
+                    float va = positions[a + k];
+                    float vb = positions[b + k];
+                    float vc = positions[c + k];
                     float min = va < vb ? va : vb;
                     float max = va > vb ? va : vb;
                     boxes[i * 6 + k] = vc < min ? vc : min;
@@ -729,8 +764,8 @@ public final strictfp class Meshlets {
                     temporary[i] = i;
                 }
                 for (int pass = 0; pass < 3; pass++) {
-                    int[] source = (pass & 1) == 0 ? temporary : axes[axis];
-                    int[] target = (pass & 1) == 0 ? axes[axis] : temporary;
+                    final int[] source = (pass & 1) == 0 ? temporary : axes[axis];
+                    final int[] target = (pass & 1) == 0 ? axes[axis] : temporary;
                     int shift = pass * 10 + 2;
                     Arrays.fill(histogram, 0);
                     for (int key : keys) {
@@ -748,17 +783,22 @@ public final strictfp class Meshlets {
             int total = 0;
             for (int i = 0; i < count; i++) {
                 int triangle = order[offset + i] * 3;
-                int a = indices[triangle], b = indices[triangle + 1], c = indices[triangle + 2];
+                int a = indices[triangle];
+                int b = indices[triangle + 1];
+                int c = indices[triangle + 2];
                 total += extra(used, a, b, c);
-                used[a] = used[b] = used[c] = 1;
+                used[a] = 1;
+                used[b] = 1;
+                used[c] = 1;
                 if (store) {
                     vertexTotals[i] = total;
                 }
             }
             for (int i = 0; i < count; i++) {
                 int triangle = order[offset + i] * 3;
-                used[indices[triangle]] =
-                        used[indices[triangle + 1]] = used[indices[triangle + 2]] = -1;
+                used[indices[triangle]] = -1;
+                used[indices[triangle + 1]] = -1;
+                used[indices[triangle + 2]] = -1;
             }
             return total;
         }
@@ -770,7 +810,9 @@ public final strictfp class Meshlets {
                 box[k] = min < box[k] ? min : box[k];
                 box[k + 3] = max > box[k + 3] ? max : box[k + 3];
             }
-            float x = box[3] - box[0], y = box[4] - box[1], z = box[5] - box[2];
+            float x = box[3] - box[0];
+            float y = box[4] - box[1];
+            float z = box[5] - box[2];
             return x * y + y * z + z * x;
         }
 
@@ -788,7 +830,7 @@ public final strictfp class Meshlets {
             return min * 2 <= max ? size >= min : size % min <= (size / min) * (max - min);
         }
 
-        void split(int offset, int count, int depth) {
+        private void split(int offset, int count, int depth) {
             if (count <= maxTriangles
                     && countVertices(axes[0], offset, count, false) <= maxVertices) {
                 boundary[offset] = true;
@@ -815,12 +857,14 @@ public final strictfp class Meshlets {
                 float axisCost = Float.MAX_VALUE;
                 int axisSplit = 0;
                 for (int i = min - 1; i < end; i += step) {
-                    int left = i + 1, right = count - left;
+                    int left = i + 1;
+                    int right = count - left;
                     if (!divisible(left, min, maxTriangles)
                             || (aligned && !divisible(right, min, maxTriangles))) {
                         continue;
                     }
-                    float leftArea = areas[i], rightArea = areas[right - 1 + count];
+                    float leftArea = areas[i];
+                    float rightArea = areas[right - 1 + count];
                     float cost = leftArea * left + rightArea * right;
                     if (cost > axisCost) {
                         continue;
@@ -864,7 +908,8 @@ public final strictfp class Meshlets {
                 }
                 int[] order = axes[axis];
                 System.arraycopy(order, offset, temporary, 0, count);
-                int left = offset, right = offset + bestSplit;
+                int left = offset;
+                int right = offset + bestSplit;
                 for (int i = 0; i < count; i++) {
                     int triangle = temporary[i];
                     order[sides[triangle] ? right++ : left++] = triangle;
@@ -895,9 +940,9 @@ public final strictfp class Meshlets {
             int end = first + live[vertex];
             for (int j = first; j < end; j++) {
                 int triangle = adjacency.data[j];
-                int a = indices[triangle * 3],
-                        b = indices[triangle * 3 + 1],
-                        c = indices[triangle * 3 + 2];
+                int a = indices[triangle * 3];
+                int b = indices[triangle * 3 + 1];
+                int c = indices[triangle * 3 + 2];
                 int additional = extra(used, a, b, c);
                 int priority;
                 if (additional == 0) {

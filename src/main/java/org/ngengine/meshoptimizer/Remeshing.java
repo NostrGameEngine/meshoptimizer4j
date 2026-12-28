@@ -2,12 +2,18 @@ package org.ngengine.meshoptimizer;
 
 import static org.ngengine.meshoptimizer.Checks.require;
 
-/** Experimental voxel remeshing with optional quadric vertex placement. */
+/**
+ * Experimental voxel remeshing with optional quadric vertex placement.
+ */
 public final strictfp class Remeshing {
-    /** Keeps a surface shell instead of filling the interior. */
+    /**
+     * Keeps a surface shell instead of filling the interior.
+     */
     public static final int SHELL = 1;
 
-    /** Moves output points to minimize a local quadric. */
+    /**
+     * Moves output points to minimize a local quadric.
+     */
     public static final int SOLVE = 1 << 1;
 
     private static final int[][][] TRIANGLES = new int[256][2][5];
@@ -105,31 +111,39 @@ public final strictfp class Remeshing {
     }
 
     private static final class Voxel {
-        int coord;
-        int octants;
+        private int coord;
+        private int octants;
 
-        float px, py, pz;
-        float w;
+        private float px;
+        private float py;
+        private float pz;
+        private float weight;
 
-        // a00*x^2 + a11*y^2 + a22*z^2 + 2*a10*xy + 2*a20*xz + 2*a21*yz + 2*b0*x + 2*b1*y + 2*b2*z +
-        // c
-        float a00, a11, a22;
-        float a10, a20, a21;
-        float b0, b1, b2, c;
+        // Coefficients of the symmetric quadratic form p^T A p + 2 b^T p + c.
+        private float a00;
+        private float a11;
+        private float a22;
+        private float a10;
+        private float a20;
+        private float a21;
+        private float b0;
+        private float b1;
+        private float b2;
+        private float constant;
     }
 
     private static void voxelAccumulate(Voxel vox, float px, float py, float pz, float w) {
         vox.px += px * w;
         vox.py += py * w;
         vox.pz += pz * w;
-        vox.w += w;
+        vox.weight += w;
     }
 
     private static void voxelAccumulateQ(Voxel vox, float a, float b, float c, float d, float w) {
         float aw = a * w;
         float bw = b * w;
         float cw = c * w;
-        float dw = d * w;
+        final float dw = d * w;
 
         vox.a00 += a * aw;
         vox.a11 += b * bw;
@@ -140,27 +154,31 @@ public final strictfp class Remeshing {
         vox.b0 += a * dw;
         vox.b1 += b * dw;
         vox.b2 += c * dw;
-        vox.c += d * dw;
+        vox.constant += d * dw;
     }
 
     private static float voxelError(Voxel vox, float x, float y, float z) {
-        float rx = (vox.b0 + vox.a10 * y) * 2.f + vox.a00 * x;
-        float ry = (vox.b1 + vox.a21 * z) * 2.f + vox.a11 * y;
-        float rz = (vox.b2 + vox.a20 * x) * 2.f + vox.a22 * z;
+        float rx = (vox.b0 + vox.a10 * y) * 2.0f + vox.a00 * x;
+        float ry = (vox.b1 + vox.a21 * z) * 2.0f + vox.a11 * y;
+        float rz = (vox.b2 + vox.a20 * x) * 2.0f + vox.a22 * z;
 
-        return Math.abs(vox.c + rx * x + ry * y + rz * z);
+        return Math.abs(vox.constant + rx * x + ry * y + rz * z);
     }
 
     private static boolean voxelSolve(float[] point, Voxel vox, float lambda) {
         // solve A*p = -b where A is the quadric matrix and b is the linear term
-        float rw = lambda * vox.w;
-        float a00 = rw + vox.a00, a11 = rw + vox.a11, a22 = rw + vox.a22;
-        float a10 = vox.a10, a20 = vox.a20, a21 = vox.a21;
-        float x0 = lambda * vox.px - vox.b0,
-                x1 = lambda * vox.py - vox.b1,
-                x2 = lambda * vox.pz - vox.b2;
+        float rw = lambda * vox.weight;
+        float a00 = rw + vox.a00;
+        float a11 = rw + vox.a11;
+        float a22 = rw + vox.a22;
+        float a10 = vox.a10;
+        float a20 = vox.a20;
+        float a21 = vox.a21;
+        float x0 = lambda * vox.px - vox.b0;
+        float x1 = lambda * vox.py - vox.b1;
+        float x2 = lambda * vox.pz - vox.b2;
 
-        float eps = 1e-6f * vox.w;
+        final float eps = 1e-6f * vox.weight;
 
         // LDL decomposition: A = LDL^T
         float d0 = a00;
@@ -212,7 +230,7 @@ public final strictfp class Remeshing {
 
     private static void voxelize(
             byte[] grid,
-            int[] rowmap,
+            int[] rowOffsets,
             Voxel[] voxels,
             int[] indices,
             int indexCount,
@@ -223,26 +241,27 @@ public final strictfp class Remeshing {
             float scale,
             float[] offset,
             int options) {
-
         int vertexStrideFloat = vertexPositionsStride / Float.BYTES;
 
         for (int i = 0; i < indexCount; i += 3) {
-            int a = indices[i + 0], b = indices[i + 1], c = indices[i + 2];
+            int a = indices[i + 0];
+            int b = indices[i + 1];
+            int c = indices[i + 2];
             assert a < vertexCount && b < vertexCount && c < vertexCount;
 
             int va = a * vertexStrideFloat;
             int vb = b * vertexStrideFloat;
             int vc = c * vertexStrideFloat;
 
-            float ex = vertexPositions[vb + 0] - vertexPositions[va + 0],
-                    ey = vertexPositions[vb + 1] - vertexPositions[va + 1],
-                    ez = vertexPositions[vb + 2] - vertexPositions[va + 2];
-            float fx = vertexPositions[vc + 0] - vertexPositions[va + 0],
-                    fy = vertexPositions[vc + 1] - vertexPositions[va + 1],
-                    fz = vertexPositions[vc + 2] - vertexPositions[va + 2];
-            float gx = vertexPositions[vc + 0] - vertexPositions[vb + 0],
-                    gy = vertexPositions[vc + 1] - vertexPositions[vb + 1],
-                    gz = vertexPositions[vc + 2] - vertexPositions[vb + 2];
+            float ex = vertexPositions[vb + 0] - vertexPositions[va + 0];
+            float ey = vertexPositions[vb + 1] - vertexPositions[va + 1];
+            float ez = vertexPositions[vb + 2] - vertexPositions[va + 2];
+            float fx = vertexPositions[vc + 0] - vertexPositions[va + 0];
+            float fy = vertexPositions[vc + 1] - vertexPositions[va + 1];
+            float fz = vertexPositions[vc + 2] - vertexPositions[va + 2];
+            float gx = vertexPositions[vc + 0] - vertexPositions[vb + 0];
+            float gy = vertexPositions[vc + 1] - vertexPositions[vb + 1];
+            float gz = vertexPositions[vc + 2] - vertexPositions[vb + 2];
 
             // use maximum edge length to establish sampling rate
             float el2 = ex * ex + ey * ey + ez * ez;
@@ -255,36 +274,43 @@ public final strictfp class Remeshing {
 
             // we target 2 samples per voxel edge which should be enough to hit all voxels at any
             // rotation
-            int samples = (int) (maxEdge * scale * 2.f);
+            int samples = (int) (maxEdge * scale * 2.0f);
             samples = samples > 1 ? samples : 1;
             samples = samples < resolution * 2 ? samples : resolution * 2;
 
             // normal is used to compute area for weighting as well as for the quadric
-            float nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+            float nx = ey * fz - ez * fy;
+            float ny = ez * fx - ex * fz;
+            float nz = ex * fy - ey * fx;
             float area = sqrt(nx * nx + ny * ny + nz * nz);
 
             // skip degenerate triangles; they don't contribute to voxelization and may result in
             // NaN when computing voxel centroid
-            if (area == 0.f) continue;
+            if (area == 0.0f) {
+                continue;
+            }
 
-            float ns = 1.f / area;
+            float ns = 1.0f / area;
             nx *= ns;
             ny *= ns;
             nz *= ns;
 
-            float sx = vertexPositions[va + 0] - offset[0],
-                    sy = vertexPositions[va + 1] - offset[1],
-                    sz = vertexPositions[va + 2] - offset[2];
-            float sr = 1.f;
+            float sx = vertexPositions[va + 0] - offset[0];
+            float sy = vertexPositions[va + 1] - offset[1];
+            float sz = vertexPositions[va + 2] - offset[2];
+            float sr = 1.0f;
             float weight = area / ((samples + 1) * (samples + 2));
 
             // this division is on a critical path, and for dense input meshes the branch is almost
             // never taken so it's worth skipping it
-            if (samples > 1) sr = 1.f / (float) (samples);
+            if (samples > 1) {
+                sr = 1.0f / (float) samples;
+            }
 
-            for (int u = 0; u <= samples; ++u)
+            for (int u = 0; u <= samples; ++u) {
                 for (int v = 0; v <= samples - u; ++v) {
-                    float su = (float) (u) * sr, sv = (float) (v) * sr;
+                    float su = (float) u * sr;
+                    float sv = (float) v * sr;
                     float px = sx + su * ex + sv * fx;
                     float py = sy + su * ey + sv * fy;
                     float pz = sz + su * ez + sv * fz;
@@ -293,7 +319,9 @@ public final strictfp class Remeshing {
                     int hx = (int) (px * (scale * 2));
                     int hy = (int) (py * (scale * 2));
                     int hz = (int) (pz * (scale * 2));
-                    int x = hx >> 1, y = hy >> 1, z = hz >> 1;
+                    int x = hx >> 1;
+                    int y = hy >> 1;
+                    int z = hz >> 1;
 
                     // safety: rounding errors and non-finite inputs may produce out of bounds
                     // coordinates, so we clamp them
@@ -302,14 +330,14 @@ public final strictfp class Remeshing {
                     y = (y >= 0 && y < cutoff) ? y : cutoff;
                     z = (z >= 0 && z < cutoff) ? z : cutoff;
 
-                    int row = (y + 1) + (int) (resolution) * (z + 1);
-                    int idx = (x + 1) + (int) (resolution) * row;
+                    int row = (y + 1) + resolution * (z + 1);
+                    int idx = (x + 1) + resolution * row;
 
                     if (voxels != null) {
                         assert grid[idx] != 0 && grid[idx] != (byte) 0xff;
-                        Voxel vox = voxels[rowmap[row] + ((grid[idx] & 255) - 1)];
+                        Voxel vox = voxels[rowOffsets[row] + ((grid[idx] & 255) - 1)];
 
-                        vox.coord = ((x) << 20) | ((y) << 10) | (z);
+                        vox.coord = (x << 20) | (y << 10) | z;
                         vox.octants |= 1 << ((hx & 1) | ((hy & 1) << 1) | ((hz & 1) << 2));
 
                         voxelAccumulate(vox, px, py, pz, weight);
@@ -322,19 +350,20 @@ public final strictfp class Remeshing {
                         grid[idx] = 1;
                     }
                 }
+            }
         }
     }
 
-    private static int rowpack(byte[] grid, int[] rowmap, int resolution) {
+    private static int packRows(byte[] grid, int[] rowOffsets, int resolution) {
         int result = 0;
-        int slice = (int) (resolution) * (int) (resolution);
+        int slice = resolution * resolution;
 
         for (int i = 0; i < slice; ++i) {
             int dataOffset = i * resolution;
 
             if (emptyRow(grid, dataOffset, resolution)) {
                 // mark empty rows with a sentinel to accelerate further processing
-                rowmap[i] = -1;
+                rowOffsets[i] = -1;
                 continue;
             }
 
@@ -347,11 +376,10 @@ public final strictfp class Remeshing {
                 grid[dataOffset + x] = grid[dataOffset + x] != 0 ? (byte) count : 0;
             }
 
-            assert count
-                    < 255; // we store offsets in a single byte, with 0 reserved for empty voxels
-                           // and 0xff reserved for interior voxels
+            // Byte offsets reserve 0 for empty voxels and 0xff for interior voxels.
+            assert count < 255;
 
-            rowmap[i] = (result);
+            rowOffsets[i] = result;
             result += count;
         }
 
@@ -359,7 +387,9 @@ public final strictfp class Remeshing {
     }
 
     private static int solidifyQueue(int row, int[] worklist, boolean[] queued, int pending) {
-        if (queued[row]) return pending;
+        if (queued[row]) {
+            return pending;
+        }
 
         queued[row] = true;
         worklist[pending] = row;
@@ -367,29 +397,35 @@ public final strictfp class Remeshing {
     }
 
     private static void solidify(
-            byte[] grid, int[] rowmap, int[] worklist, boolean[] queued, int resolution) {
+            byte[] grid, int[] rowOffsets, int[] worklist, boolean[] queued, int resolution) {
         int pending = 0;
 
         // mark the interior empty voxels as 'inside'; we will propagate 'empty' state from the
         // boundary
-        for (int z = 1; z < resolution - 1; ++z)
+        for (int z = 1; z < resolution - 1; ++z) {
             for (int y = 1; y < resolution - 1; ++y) {
                 // rows without occupied voxels shortcircuit the interior propagation and are kept
                 // as 'empty'
-                if (rowmap[y + (int) (resolution) * z] == -1) continue;
+                if (rowOffsets[y + resolution * z] == -1) {
+                    continue;
+                }
 
                 int dataOffset = resolution * (y + resolution * z);
 
-                for (int x = 1; x < resolution - 1; ++x)
+                for (int x = 1; x < resolution - 1; ++x) {
                     grid[dataOffset + x] =
                             (grid[dataOffset + x] == 0) ? (byte) 0xff : grid[dataOffset + x];
+                }
             }
+        }
 
         // queue all rows for processing; note that boundary rows are always empty but we need them
         // to propagate into neighboring rows
-        for (int z = 0; z < resolution; ++z)
-            for (int y = 0; y < resolution; ++y)
-                pending = solidifyQueue(y + (int) (resolution) * z, worklist, queued, pending);
+        for (int z = 0; z < resolution; ++z) {
+            for (int y = 0; y < resolution; ++y) {
+                pending = solidifyQueue(y + resolution * z, worklist, queued, pending);
+            }
+        }
 
         while (pending != 0) {
             int row = worklist[--pending];
@@ -400,32 +436,39 @@ public final strictfp class Remeshing {
 
             // propagate outside state to the interior within row; rows without occupied voxels have
             // no 'inside' voxels
-            if (rowmap[row] != -1) {
-                for (int x = 1; x < resolution - 1; ++x)
+            if (rowOffsets[row] != -1) {
+                for (int x = 1; x < resolution - 1; ++x) {
                     grid[dataOffset + x] =
                             (grid[dataOffset + x] == (byte) 0xff && grid[dataOffset + x - 1] == 0)
                                     ? 0
                                     : grid[dataOffset + x];
+                }
 
-                for (int x = resolution - 2; x >= 1; --x)
+                for (int x = resolution - 2; x >= 1; --x) {
                     grid[dataOffset + x] =
                             (grid[dataOffset + x] == (byte) 0xff && grid[dataOffset + x + 1] == 0)
                                     ? 0
                                     : grid[dataOffset + x];
+                }
             }
 
             // propagate outside state to the interior into neighboring rows
-            int y = row % resolution, z = row / resolution;
+            int y = row % resolution;
+            int z = row / resolution;
 
             for (int k = 0; k < 4; ++k) {
                 int yn = y + (k == 0 ? -1 : (k == 1 ? 1 : 0));
                 int zn = z + (k == 2 ? -1 : (k == 3 ? 1 : 0));
 
-                if (yn < 1 || yn >= resolution - 1 || zn < 1 || zn >= resolution - 1) continue;
+                if (yn < 1 || yn >= resolution - 1 || zn < 1 || zn >= resolution - 1) {
+                    continue;
+                }
 
                 // neighboring rows without occupied voxels have no 'inside' voxels and can be
                 // skipped
-                if (rowmap[yn + (int) (resolution) * zn] == -1) continue;
+                if (rowOffsets[yn + resolution * zn] == -1) {
+                    continue;
+                }
 
                 int nextOffset = resolution * (yn + resolution * zn);
                 boolean changed = false;
@@ -439,9 +482,10 @@ public final strictfp class Remeshing {
                     grid[nextOffset + x] = rep;
                 }
 
-                if (changed)
+                if (changed) {
                     pending =
-                            solidifyQueue(yn + (int) (resolution) * zn, worklist, queued, pending);
+                            solidifyQueue(yn + resolution * zn, worklist, queued, pending);
+                }
             }
         }
     }
@@ -452,13 +496,15 @@ public final strictfp class Remeshing {
         float factor = 3e-2f;
 
         // cutoff is a squared distance in model space; sqrt(3)/scale is the voxel diagonal
-        float cutoff = 3.f / (scale * scale);
-        float rscale = 1.f / scale;
+        float cutoff = 3.0f / (scale * scale);
+        float rscale = 1.0f / scale;
         float[] point = new float[3];
 
         for (int i = 0; i < voxelCount; ++i) {
             Voxel vox = voxels[i];
-            float px = vox.px / vox.w, py = vox.py / vox.w, pz = vox.pz / vox.w;
+            float px = vox.px / vox.weight;
+            float py = vox.py / vox.weight;
+            float pz = vox.pz / vox.weight;
 
             // voxel corner, used for clamping and debug visualization
             float cx = ((vox.coord >> 20) & 1023) * rscale;
@@ -468,7 +514,9 @@ public final strictfp class Remeshing {
             if ((options & SOLVE) != 0) {
                 // compute minimizing point; this includes regularization to stabilize the solve
                 if (voxelSolve(point, vox, factor)) {
-                    float sx = point[0], sy = point[1], sz = point[2];
+                    float sx = point[0];
+                    float sy = point[1];
+                    float sz = point[2];
                     float d = (sx - px) * (sx - px) + (sy - py) * (sy - py) + (sz - pz) * (sz - pz);
 
                     // reject solutions that move the vertex too far from voxel centroid; this is a
@@ -499,17 +547,19 @@ public final strictfp class Remeshing {
             int z,
             int corner,
             byte[] grid,
-            int[] rowmap,
+            int[] rowOffsets,
             Voxel[] voxels,
             int resolution,
             float[] offset) {
-        int ox = corner & 1, oy = (corner >> 1) & 1, oz = (corner >> 2) & 1;
+        int ox = corner & 1;
+        int oy = (corner >> 1) & 1;
+        int oz = (corner >> 2) & 1;
 
-        int row = (y + oy) + (int) (resolution) * (z + oz);
-        int idx = (x + ox) + (int) (resolution) * row;
+        int row = (y + oy) + resolution * (z + oz);
+        int idx = (x + ox) + resolution * row;
 
         assert grid[idx] != 0 && grid[idx] != (byte) 0xff;
-        Voxel vox = voxels[rowmap[row] + ((grid[idx] & 255) - 1)];
+        Voxel vox = voxels[rowOffsets[row] + ((grid[idx] & 255) - 1)];
 
         result[output + 0] = vox.px + offset[0];
         result[output + 1] = vox.py + offset[1];
@@ -522,27 +572,34 @@ public final strictfp class Remeshing {
             int z,
             int cube,
             byte[] grid,
-            int[] rowmap,
+            int[] rowOffsets,
             Voxel[] voxels,
             int resolution) {
-        for (int c = 0; c < 8; ++c)
+        for (int c = 0; c < 8; ++c) {
             if ((cube & (1 << c)) != 0) {
-                int ox = c & 1, oy = (c >> 1) & 1, oz = (c >> 2) & 1;
+                int ox = c & 1;
+                int oy = (c >> 1) & 1;
+                int oz = (c >> 2) & 1;
 
-                int row = (y + oy) + (int) (resolution) * (z + oz);
-                int idx = (x + ox) + (int) (resolution) * row;
+                int row = (y + oy) + resolution * (z + oz);
+                int idx = (x + ox) + resolution * row;
 
                 assert grid[idx] != 0;
 
                 // note: unlike vertex emission, which never consults interior occupied corners,
                 // here we need to skip corners without an occupied voxel
-                if (grid[idx] == (byte) 0xff) continue;
+                if (grid[idx] == (byte) 0xff) {
+                    continue;
+                }
 
-                Voxel vox = voxels[rowmap[row] + ((grid[idx] & 255) - 1)];
+                Voxel vox = voxels[rowOffsets[row] + ((grid[idx] & 255) - 1)];
 
                 // test octant contained within the cell (opposite of the corner index)
-                if ((vox.octants & (1 << (7 - c))) != 0) return false;
+                if ((vox.octants & (1 << (7 - c))) != 0) {
+                    return false;
+                }
             }
+        }
 
         // select alternate configuration if *all* octants are empty
         return true;
@@ -554,7 +611,7 @@ public final strictfp class Remeshing {
             int z,
             int cube,
             byte[] grid,
-            int[] rowmap,
+            int[] rowOffsets,
             Voxel[] voxels,
             int resolution,
             float rscale) {
@@ -565,16 +622,19 @@ public final strictfp class Remeshing {
 
         for (int i = 0; i < 4; ++i) {
             int c = (quad >> (12 - i * 4)) & 0xf;
-            int row = (y + ((c >> 1) & 1)) + (int) (resolution) * (z + ((c >> 2) & 1));
-            int idx = (x + (c & 1)) + (int) (resolution) * row;
+            int row = (y + ((c >> 1) & 1)) + resolution * (z + ((c >> 2) & 1));
+            int idx = (x + (c & 1)) + resolution * row;
 
             assert grid[idx] != 0 && grid[idx] != (byte) 0xff;
-            corner[i] = voxels[rowmap[row] + ((grid[idx] & 255) - 1)];
+            corner[i] = voxels[rowOffsets[row] + ((grid[idx] & 255) - 1)];
         }
 
         // accumulate the quadrics of all four corners; we sum (a+d)+(b+c) to get the same results
         // on both sides of thin sheets
-        Voxel va = corner[0], vb = corner[1], vc = corner[2], vd = corner[3];
+        Voxel va = corner[0];
+        Voxel vb = corner[1];
+        Voxel vc = corner[2];
+        Voxel vd = corner[3];
 
         Voxel sum = new Voxel();
         sum.a00 = (va.a00 + vd.a00) + (vb.a00 + vc.a00);
@@ -586,8 +646,8 @@ public final strictfp class Remeshing {
         sum.b0 = (va.b0 + vd.b0) + (vb.b0 + vc.b0);
         sum.b1 = (va.b1 + vd.b1) + (vb.b1 + vc.b1);
         sum.b2 = (va.b2 + vd.b2) + (vb.b2 + vc.b2);
-        sum.c = (va.c + vd.c) + (vb.c + vc.c);
-        sum.w = (va.w + vd.w) + (vb.w + vc.w);
+        sum.constant = (va.constant + vd.constant) + (vb.constant + vc.constant);
+        sum.weight = (va.weight + vd.weight) + (vb.weight + vc.weight);
 
         // evaluate error for midpoints of primary (bc) and alternate (ad) diagonal
         float error0 =
@@ -605,7 +665,7 @@ public final strictfp class Remeshing {
 
         // select alternate configuration if it is clearly better and if the primary error is not
         // too small, to avoid excessive flips
-        return error0 > sum.w * (0.1f * 0.1f * rscale * rscale)
+        return error0 > sum.weight * (0.1f * 0.1f * rscale * rscale)
                 && error1 < error0 * (0.85f * 0.85f);
     }
 
@@ -613,28 +673,30 @@ public final strictfp class Remeshing {
             float[] destination,
             int maxTriangleCount,
             byte[] grid,
-            int[] rowmap,
+            int[] rowOffsets,
             Voxel[] voxels,
             int resolution,
             float scale,
             float[] offset,
             int options) {
         int result = 0;
-        int slice = (int) (resolution) * (int) (resolution);
-        float rscale = 1.f / scale;
+        int slice = resolution * resolution;
+        float rscale = 1.0f / scale;
 
-        for (int z = 0; z < resolution - 1; ++z)
+        for (int z = 0; z < resolution - 1; ++z) {
             for (int y = 0; y < resolution - 1; ++y) {
-                int row = y + (int) (resolution) * z;
+                int row = y + resolution * z;
 
                 // skip processing if all four rows are entirely empty as that guarantees empty
                 // output (even three out of four would be enough but that's more expensive to
                 // check)
-                if ((rowmap[row]
-                                & rowmap[row + 1]
-                                & rowmap[row + resolution]
-                                & rowmap[row + resolution + 1])
-                        == -1) continue;
+                if ((rowOffsets[row]
+                                & rowOffsets[row + 1]
+                                & rowOffsets[row + resolution]
+                                & rowOffsets[row + resolution + 1])
+                        == -1) {
+                    continue;
+                }
 
                 int dataOffset = resolution * row;
 
@@ -660,7 +722,9 @@ public final strictfp class Remeshing {
                     int cube = last | (next << 1);
                     last = next;
 
-                    if (cube == 0 || cube == 0xff) continue;
+                    if (cube == 0 || cube == 0xff) {
+                        continue;
+                    }
 
                     if (destination == null) {
                         // fast path: we can statically determine the upper bound on triangles the
@@ -673,12 +737,12 @@ public final strictfp class Remeshing {
                     // reduce overhead
                     int alt = 0;
 
-                    if (ALTERNATE[cube] == 1)
+                    if (ALTERNATE[cube] == 1) {
                         alt =
-                                octantDecider(x, y, z, cube, grid, rowmap, voxels, resolution)
+                                octantDecider(x, y, z, cube, grid, rowOffsets, voxels, resolution)
                                         ? 1
                                         : 0;
-                    else if (ALTERNATE[cube] == 2 && (options & SOLVE) != 0)
+                    } else if (ALTERNATE[cube] == 2 && (options & SOLVE) != 0) {
                         alt =
                                 quadricDecider(
                                                 x,
@@ -686,12 +750,13 @@ public final strictfp class Remeshing {
                                                 z,
                                                 cube,
                                                 grid,
-                                                rowmap,
+                                                rowOffsets,
                                                 voxels,
                                                 resolution,
                                                 rscale)
                                         ? 1
                                         : 0;
+                    }
 
                     int[] tris = TRIANGLES[cube][alt];
 
@@ -709,7 +774,7 @@ public final strictfp class Remeshing {
                                     z,
                                     (tri >> 8) & 0xf,
                                     grid,
-                                    rowmap,
+                                    rowOffsets,
                                     voxels,
                                     resolution,
                                     offset);
@@ -721,7 +786,7 @@ public final strictfp class Remeshing {
                                     z,
                                     (tri >> 4) & 0xf,
                                     grid,
-                                    rowmap,
+                                    rowOffsets,
                                     voxels,
                                     resolution,
                                     offset);
@@ -733,7 +798,7 @@ public final strictfp class Remeshing {
                                     z,
                                     (tri >> 0) & 0xf,
                                     grid,
-                                    rowmap,
+                                    rowOffsets,
                                     voxels,
                                     resolution,
                                     offset);
@@ -743,6 +808,7 @@ public final strictfp class Remeshing {
                     }
                 }
             }
+        }
 
         return result;
     }
@@ -762,7 +828,6 @@ public final strictfp class Remeshing {
             int vertexPositionsStride,
             int resolution,
             int options) {
-
         Checks.triangles(indexCount);
         Checks.indices(indices, indexCount, vertexCount);
         Checks.positions(vertexPositions, vertexCount, vertexPositionsStride);
@@ -786,7 +851,7 @@ public final strictfp class Remeshing {
 
         // rasterize triangles into the voxel grid: in the first pass, this simply tags occupied
         // voxels
-        byte[] grid = new byte[(int) (resolution) * (int) (resolution) * (int) (resolution)];
+        byte[] grid = new byte[resolution * resolution * resolution];
 
         voxelize(
                 grid,
@@ -804,8 +869,8 @@ public final strictfp class Remeshing {
 
         // compute row offsets for occupied voxels; also stores -1 for empty rows to accelerate
         // further processing
-        int[] rowmap = new int[(int) (resolution) * (int) (resolution)];
-        int voxelCount = rowpack(grid, rowmap, resolution);
+        int[] rowOffsets = new int[resolution * resolution];
+        int voxelCount = packRows(grid, rowOffsets, resolution);
 
         // allocate additional voxel data for each occupied voxel; this can be filled in the second
         // pass to compute positions
@@ -825,18 +890,17 @@ public final strictfp class Remeshing {
         // note that these voxels do *not* have the associated Voxel data as they were never
         // voxelized
         if ((options & SHELL) == 0) {
-            int[] worklist = new int[(int) (resolution) * (int) (resolution)];
+            int[] worklist = new int[resolution * resolution];
             boolean[] queued = new boolean[resolution * resolution];
 
-            solidify(grid, rowmap, worklist, queued, resolution);
+            solidify(grid, rowOffsets, worklist, queued, resolution);
         }
 
-        // accumulate voxel positions: in the second pass, this computes enough data in each voxel
-        // to calculate positions
-        if (voxels != null)
+        if (voxels != null) {
+            // Accumulate position constraints in a second pass over the triangles.
             voxelize(
                     grid,
-                    rowmap,
+                    rowOffsets,
                     voxels,
                     indices,
                     indexCount,
@@ -848,9 +912,9 @@ public final strictfp class Remeshing {
                     offset,
                     options);
 
-        // compute final voxel positions; each voxel has a single resulting position that will be
-        // emitted during polygonization
-        if (voxels != null) solve(voxels, voxelCount, scale, options);
+            // Polygonization emits one position per surface voxel.
+            solve(voxels, voxelCount, scale, options);
+        }
 
         // output triangles from the voxel grid; if destination is null, this still counts the
         // number of triangles that would be generated
@@ -859,7 +923,7 @@ public final strictfp class Remeshing {
                         destination,
                         maxTriangleCount,
                         grid,
-                        rowmap,
+                        rowOffsets,
                         voxels,
                         resolution,
                         scale,
