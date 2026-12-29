@@ -42,7 +42,7 @@ outside the comparison.
 
 [MIT license](LICENSE.md). This port was implemented with AI assistance from OpenAI Codex using GPT-6.2 Sol (`gpt-6.2-sol`).
 
-## Usage with jMonkeyEngine
+## Usage with jMonkeyEngine/Nostr Game Engine
 
 For an indexed triangle `Mesh` with a separate float3 position buffer, replace the
 index buffer before rendering. `MeshBuffers` leaves the original buffer positions unchanged.
