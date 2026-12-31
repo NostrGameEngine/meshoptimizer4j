@@ -17,7 +17,7 @@ jobs:
   publish:
     if: >-
       github.repository == 'NostrGameEngine/meshoptimizer4j' &&
-      ((github.event_name == 'push' && vars.NGE_PUBLISH_SNAPSHOTS == 'true') ||
+      (github.event_name == 'push' ||
        (github.event_name == 'release' && !github.event.release.prerelease &&
         !endsWith(github.event.release.tag_name, '-RC')))
     runs-on: ubuntu-latest
